@@ -1,0 +1,294 @@
+=========================================================================
+EXPERIMENT 1: CLOUD SERVICE MODELS (IAAS, PAAS, SAAS) & DEPLOYMENT MODELS
+=========================================================================
+
+Aim: To study and compare cloud service models (IaaS, PaaS, SaaS) and deployment models (Public, Private, Hybrid, Community) using real-world cloud platforms.
+
+
+
+
+Prerequisites
+-------------
+- Ubuntu Linux system with internet access
+- Free-tier / student accounts on AWS (for IaaS), Google Cloud Platform (GCP) (for PaaS), and a Google account (for SaaS / Google Docs)
+- Terminal (Ctrl + Alt + T) and a web browser
+
+
+
+
+Steps & Commands on Ubuntu (Using Terminal)
+-------------------------------------------
+
+Note: Cloud platforms (AWS EC2, Google App Engine, Google Docs) require an account created via browser first. Once your accounts are ready, you can perform and inspect the IaaS, PaaS, SaaS, and Deployment Model exercises right from the Ubuntu terminal.
+
+
+[Part A: Cloud Service Models]
+
+
+[1. IaaS Demonstration (AWS EC2 via AWS CLI)]
+Install AWS CLI and check your environment:
+
+
+--- [bash] ---
+sudo apt update
+sudo apt install -y unzip curl openssh-client
+curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
+unzip awscliv2.zip
+sudo ./aws/install
+aws --version
+----------------
+
+
+
+Configure AWS CLI with your Access Key, Secret Key, and Region (e.g., ap-south-1 for Mumbai):
+
+
+--- [bash] ---
+aws configure
+----------------
+
+
+Create a key pair for SSH access and restrict its permissions:
+
+
+--- [bash] ---
+aws ec2 create-key-pair --key-name lab1-key --query 'KeyMaterial' --output text > lab1-key.pem
+chmod 400 lab1-key.pem
+----------------
+
+
+Find the latest Ubuntu 22.04/24.04 AMI ID in ap-south-1 and launch a t2.micro (or t3.micro) Free Tier EC2 instance:
+
+
+--- [bash] ---
+AMI_ID=$(aws ec2 describe-images \
+  --owners 099720109477 \
+  --filters "Name=name,Values=ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*" "Name=state,Values=available" \
+  --query 'sort_by(Images, &CreationDate)[-1].ImageId' \
+  --output text)
+
+echo "Using AMI: $AMI_ID"
+
+INSTANCE_ID=$(aws ec2 run-instances \
+  --image-id "$AMI_ID" \
+  --count 1 \
+  --instance-type t2.micro \
+  --key-name lab1-key \
+  --query 'Instances[0].InstanceId' \
+  --output text)
+
+echo "Launched Instance: $INSTANCE_ID"
+----------------
+
+Wait until the instance is running and retrieve its Public IP, CPU, RAM, and Security Group details:
+
+
+--- [bash] ---
+aws ec2 wait instance-running --instance-ids "$INSTANCE_ID"
+
+aws ec2 describe-instances \
+  --instance-ids "$INSTANCE_ID" \
+  --query 'Reservations[0].Instances[0].{ID:InstanceId,State:State.Name,Type:InstanceType,PublicIP:PublicIpAddress,SecurityGroups:SecurityGroups}' \
+  --output table
+----------------
+
+
+(Optional) Ensure port 22 is open in your Security Group, then SSH into your Ubuntu VM:
+
+
+--- [bash] ---
+PUBLIC_IP=$(aws ec2 describe-instances --instance-ids "$INSTANCE_ID" --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+ssh -i lab1-key.pem ubuntu@"$PUBLIC_IP"
+----------------
+
+
+Inside the EC2 VM, check allocated OS, CPU, RAM, and storage:
+--- [bash] ---
+lsb_release -a
+nproc
+free -h
+df -h /
+exit
+----------------
+
+Clean up (stop/terminate the instance to avoid charges):
+--- [bash] ---
+aws ec2 terminate-instances --instance-ids "$INSTANCE_ID"
+aws ec2 wait instance-terminated --instance-ids "$INSTANCE_ID"
+----------------
+
+
+
+
+[2. PaaS Demonstration (Google Cloud App Engine via gcloud CLI)]
+Install Google Cloud CLI on Ubuntu:
+
+
+--- [bash] ---
+sudo apt update
+sudo apt install -y apt-transport-https ca-certificates gnupg curl
+curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg | sudo gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg
+echo "deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" | sudo tee /etc/apt/sources.list.d/google-cloud-sdk.list
+sudo apt update
+sudo apt install -y google-cloud-cli
+gcloud --version
+----------------
+
+
+Log in and set up a project:
+--- [bash] ---
+gcloud auth login
+gcloud projects create ciad-paas-lab-01 --name="CIAD PaaS Lab"
+gcloud config set project ciad-paas-lab-01
+----------------
+
+Enable App Engine and create an App Engine application in your chosen region (e.g., asia-south1):
+--- [bash] ---
+gcloud services enable appengine.googleapis.com
+gcloud app create --region=asia-south1
+----------------
+
+
+Create a minimal Python PaaS app from the terminal:
+
+--- [bash] ---
+mkdir -p ~/paas-demo && cd ~/paas-demo
+
+cat << 'EOF' > main.py
+from flask import Flask
+app = Flask(__name__)
+
+@app.route("/")
+def hello():
+    return "Hello from Google App Engine (PaaS)!"
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=8080)
+EOF
+
+cat << 'EOF' > requirements.txt
+Flask==3.0.3
+gunicorn==22.0.0
+EOF
+
+cat << 'EOF' > app.yaml
+runtime: python312
+entrypoint: gunicorn -b :$PORT main:app
+EOF
+----------------
+
+
+Deploy to Google App Engine and check the generated URL:
+
+--- [bash] ---
+gcloud app deploy --quiet
+gcloud app browse --no-launch-browser
+----------------
+
+
+
+
+[3. SaaS Demonstration (Google Docs / Cloud SaaS Check)]
+SaaS applications run directly in the browser without server or OS management. From the Ubuntu terminal, you can launch Google Docs directly or verify connectivity to SaaS endpoints:
+
+--- [bash] ---
+# Check reachability of Google Docs SaaS endpoint
+curl -I -L https://docs.google.com
+
+# Open Google Docs in default browser from Ubuntu terminal
+xdg-open https://docs.google.com &
+----------------
+
+Inside Google Docs: create a document, type sample text, rename it, click Share to add a classmate's email, and verify automatic saving (Saved to Drive).
+
+
+
+
+[Part B: Cloud Deployment Models Verification]
+Verify real-world Public Cloud endpoints from Ubuntu terminal:
+
+--- [bash] ---
+for domain in aws.amazon.com azure.microsoft.com cloud.google.com; do
+  echo "=== $domain ==="
+  curl -sI "https://$domain" | head -n 5
+done
+----------------
+
+Record the comparison tables for Service Models and Deployment Models:
+
+| Feature | IaaS | PaaS | SaaS |
+| User Controls | OS, Applications, Data | Applications & Data | Data only |
+| Provider Controls | Physical Hardware, Virtualization | Hardware + OS + Runtime | Everything |
+| Technical Skill | High | Medium | Low |
+| Example | AWS EC2 | Google App Engine | Google Docs |
+
+| Feature | Public | Private | Hybrid | Community |
+| Ownership | Cloud Provider | Single Organization | Shared (Public + Private) | Multiple Organizations |
+| Cost | Low (Pay-as-you-go) | High | Medium | Shared |
+| Security | Moderate | High | High | High (Common Policies) |
+| Example | AWS | OpenStack / VMware vSphere | Azure Arc / AWS Outposts | AWS GovCloud |
+
+
+
+
+Command Verification & Notes
+----------------------------
+- awscli installation: Official AWS CLI v2 bundle URL (awscli-exe-linux-x86_64.zip) and sudo ./aws/install are standard for x86_64 Ubuntu. (On ARM64 Ubuntu, replace x86_64 with aarch64).
+- chmod 400 lab1-key.pem: Required by OpenSSH; otherwise ssh rejects the private key with "UNPROTECTED PRIVATE KEY FILE".
+- aws ec2 terminate-instances: Always included at the end so students do not leave billable instances running.
+- gcloud installation: Uses the official signed keyring (/usr/share/keyrings/cloud.google.gpg) rather than deprecated apt-key add. Note that GCP App Engine requires billing enabled on the GCP project before gcloud app deploy succeeds.
+- gunicorn in requirements.txt: Added so Python 3.12 App Engine standard environment serves the Flask app reliably.
+
+
+
+Steps to See Expected Outcome
+-----------------------------
+1. IaaS (aws ec2 describe-instances):
+   - Look for State: running, InstanceType: t2.micro, and a valid PublicIP.
+   - Inside SSH: nproc outputs 1, free -h shows ~1.0Gi RAM, and df -h / shows ~8G root disk.
+2. PaaS (gcloud app deploy):
+   - Terminal prints Deployed service [default] to [https://<PROJECT_ID>.el.r.appspot.com].
+   - Test with curl https://<PROJECT_ID>.el.r.appspot.com -> returns Hello from Google App Engine (PaaS)!.
+3. SaaS (curl -I -L https://docs.google.com & Browser):
+   - HTTP/2 200 (or redirect to login) confirms the SaaS platform is reachable; document edits auto-save in browser without any local software installation.
+
+
+
+
+Short & Simple Summary
+----------------------
+In this experiment, we explored the three cloud service models (IaaS, PaaS, SaaS) and four deployment models (Public, Private, Hybrid, Community).
+- With IaaS (AWS EC2), the cloud provider gives us virtual hardware, and we manage the OS and software.
+- With PaaS (Google App Engine), we only upload our application code, and the provider manages the OS, runtime, and servers.
+- With SaaS (Google Docs), everything is managed by the providerÃ¢â‚¬â€we simply open a browser and use the ready-made software.
+
+
+
+
+Viva Questions & Answers
+------------------------
+1. Q: What is the main difference between IaaS, PaaS, and SaaS?  
+   A: They differ in how much the user manages: in IaaS you manage OS + runtime + apps (e.g., AWS EC2); in PaaS you only manage apps + data (e.g., Google App Engine); in SaaS the provider manages everything and you just use the software (e.g., Google Docs).
+2. Q: Why did we run chmod 400 lab1-key.pem before SSH?  
+   A: SSH refuses to use a private key file if other users on the system can read it. chmod 400 makes it readable only by the file owner.
+3. Q: Give a real-world example of a Hybrid Cloud.  
+   A: A college ERP system keeping sensitive student records and payroll in an on-premise Private Cloud while hosting the public college website and online admissions portal on a Public Cloud like AWS.
+4. Q: What is a Community Cloud?  
+   A: A cloud infrastructure shared by multiple organizations that have common security, compliance, or research goals (e.g., Government Cloud or University Research Cloud).
+5. Q: Why should you stop or terminate an EC2 instance after finishing the lab?  
+   A: To prevent unnecessary cloud billing or exhausting Free Tier hours.
+
+
+
+
+Optional: Steps to Perform on Windows
+-------------------------------------
+1. IaaS (AWS EC2):
+   - Open a web browser, log in to the AWS Management Console (https://console.aws.amazon.com/), and open EC2 Dashboard.
+   - Click Launch Instance -> Name it (e.g., Ubuntu-VM) -> Select Ubuntu Server -> Choose t2.micro or t3.micro (Free tier) -> Create and download a .pem key pair -> Click Launch Instance.
+   - Note the Instance ID, Public IP, vCPU (1), RAM (1 GB), and Storage (8 GB SSD). Afterward, select the instance -> Instance state -> Terminate instance.
+   - (PowerShell CLI alternative): Install AWS CLI for Windows (winget install Amazon.AWSCLI), run aws configure, and use the same aws ec2 commands above.
+2. PaaS (Google App Engine):
+   - Open Google Cloud Console (https://console.cloud.google.com/) -> Create a new project -> Enable App Engine -> Choose a region -> Deploy a sample app via Cloud Shell (gcloud app deploy) and open the .appspot.com URL.
+3. SaaS (Google Docs):
+   - Open Chrome/Edge -> Go to Google Drive (https://drive.google.com) -> New -> Google Docs -> Type sample text, rename the file, share it with a peer, and observe automatic saving.

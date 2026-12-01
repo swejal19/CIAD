@@ -1,0 +1,212 @@
+===============================================================================
+EXPERIMENT 2: CREATE AND CONFIGURE A VIRTUAL MACHINE USING A TYPE-II HYPERVISOR
+===============================================================================
+
+Aim: To create and configure a virtual machine using a Type-II hypervisor (Oracle VirtualBox) and analyze the allocation of CPU, memory, storage, and network resources.
+
+
+
+Prerequisites
+-------------
+- Ubuntu Linux host (minimum 8 GB RAM recommended, hardware virtualization VT-x/AMD-V enabled in BIOS)
+- Internet connection and Ubuntu Desktop/Server ISO image (e.g., ubuntu-24.04.1-desktop-amd64.iso or ubuntu-22.04.5-live-server-amd64.iso)
+- Terminal (Ctrl + Alt + T)
+
+
+
+
+Steps & Commands on Ubuntu (Using Terminal)
+-------------------------------------------
+
+
+[Step 1: Check Host System Resources & Virtualization Support]
+Before creating a VM, inspect your host hardware so you do not over-allocate resources:
+
+--- [bash] ---
+nproc                  # Host CPU cores
+free -h                # Host RAM
+df -h ~                # Available disk space
+egrep -c '(vmx|svm)' /proc/cpuinfo   # Must be > 0 (VT-x / AMD-V enabled)
+----------------
+
+
+[Step 2: Install Oracle VirtualBox on Ubuntu]
+
+--- [bash] ---
+sudo apt update
+sudo apt install -y virtualbox virtualbox-ext-pack
+virtualbox --help | head -n 3
+VBoxManage --version
+----------------
+(Note: If virtualbox-ext-pack prompts for a license agreement in terminal, use Tab and Enter to accept, or skip virtualbox-ext-pack and install only virtualbox.)
+
+
+[Step 3: Download an Ubuntu ISO Image (Example: Ubuntu 22.04 Live Server ISO)]
+(Skip this if you already have an Ubuntu ISO in ~/Downloads.)
+
+--- [bash] ---
+mkdir -p ~/vm-isos
+wget -O ~/vm-isos/ubuntu-22.04-server.iso https://releases.ubuntu.com/22.04/ubuntu-22.04.5-live-server-amd64.iso
+ls -lh ~/vm-isos/ubuntu-22.04-server.iso
+----------------
+
+
+[Step 4: Create the Virtual Machine Using VBoxManage]
+Create and register a VM named Ubuntu-Linux-VM:
+
+--- [bash] ---
+VBoxManage createvm --name "Ubuntu-Linux-VM" --ostype "Ubuntu_64" --register
+----------------
+
+
+[Step 5: Allocate CPU, RAM, Display, and Network Resources]
+Configure 2 vCPUs, 2048 MB (2 GB) RAM, 16 MB VRAM, and NAT networking on Adapter 1:
+
+--- [bash] ---
+VBoxManage modifyvm "Ubuntu-Linux-VM" \
+  --cpus 2 \
+  --memory 2048 \
+  --vram 16 \
+  --graphicscontroller vmsvga \
+  --nic1 nat \
+  --boot1 dvd --boot2 disk --boot3 none --boot4 none
+----------------
+
+
+[Step 6: Create and Attach a 25 GB Dynamically Allocated Virtual Disk (VDI) & ISO]
+
+--- [bash] ---
+mkdir -p ~/VirtualBox\ VMs/Ubuntu-Linux-VM
+
+# Create 25 GB (25600 MB) dynamically allocated VDI disk
+VBoxManage createmedium disk \
+  --filename ~/VirtualBox\ VMs/Ubuntu-Linux-VM/Ubuntu-Linux-VM.vdi \
+  --size 25600 \
+  --format VDI \
+  --variant Standard
+
+# Add SATA controller and attach the VDI virtual hard disk
+VBoxManage storagectl "Ubuntu-Linux-VM" --name "SATA Controller" --add sata --controller IntelAhci
+VBoxManage storageattach "Ubuntu-Linux-VM" \
+  --storagectl "SATA Controller" \
+  --port 0 --device 0 --type hdd \
+  --medium ~/VirtualBox\ VMs/Ubuntu-Linux-VM/Ubuntu-Linux-VM.vdi
+
+# Add IDE controller and attach the Ubuntu ISO image
+VBoxManage storagectl "Ubuntu-Linux-VM" --name "IDE Controller" --add ide
+VBoxManage storageattach "Ubuntu-Linux-VM" \
+  --storagectl "IDE Controller" \
+  --port 0 --device 0 --type dvddrive \
+  --medium ~/vm-isos/ubuntu-22.04-server.iso
+----------------
+
+
+[Step 7: Start the VM and Install Ubuntu]
+Launch the VirtualBox GUI window for your VM (or launch VirtualBox manager):
+
+--- [bash] ---
+VBoxManage startvm "Ubuntu-Linux-VM" --type gui
+----------------
+
+Inside the VM window:
+1. Select your language and choose Install Ubuntu.
+2. Select keyboard layout and installation options.
+3. Choose the 25 GB virtual disk for installation.
+4. Create your username and password, complete installation, and reboot.
+
+
+[Step 8: Eject the ISO & Analyze Resource Allocation]
+Once Ubuntu is installed, power off the VM (or from terminal):
+
+--- [bash] ---
+VBoxManage controlvm "Ubuntu-Linux-VM" poweroff
+----------------
+
+Remove the ISO from the virtual DVD drive and boot from the virtual disk:
+
+--- [bash] ---
+VBoxManage storageattach "Ubuntu-Linux-VM" --storagectl "IDE Controller" --port 0 --device 0 --type dvddrive --medium emptydrive
+VBoxManage startvm "Ubuntu-Linux-VM" --type gui
+----------------
+
+Inspect all allocated resources from the Ubuntu terminal:
+
+--- [bash] ---
+VBoxManage showvminfo "Ubuntu-Linux-VM" | grep -E "Name:|Guest OS:|Memory size:|Number of CPUs:|VRAM size:|NIC 1:|SATA|IDE"
+ls -lh ~/VirtualBox\ VMs/Ubuntu-Linux-VM/Ubuntu-Linux-VM.vdi
+----------------
+
+
+
+
+Command Verification & Notes
+----------------------------
+- VBoxManage subcommands:
+  - createmedium disk is the modern replacement for the deprecated createhd command (both work, createmedium is recommended in VirtualBox 6.x/7.x).
+  - --variant Standard creates a dynamically allocated VDI disk (starts small and grows up to 25 GB).
+  - --graphicscontroller vmsvga is the recommended VirtualBox graphics controller for Linux guests.
+  - Spaces in ~/VirtualBox\ VMs/... are properly escaped.
+- Note on Secure Boot: If Ubuntu host has UEFI Secure Boot enabled, virtualbox kernel modules (vboxdrv) may prompt for a MOK password during apt install or fail to load until signed/enrolled.
+
+
+
+
+Steps to See Expected Outcome
+-----------------------------
+1. Run VBoxManage list vms -> displays "Ubuntu-Linux-VM" {<uuid>}.
+2. Run VBoxManage list runningvms while VM is running -> shows "Ubuntu-Linux-VM" as active.
+3. Run VBoxManage showvminfo "Ubuntu-Linux-VM" -> verifies:
+   - Guest OS: Ubuntu (64-bit)
+   - Memory size: 2048MB
+   - Number of CPUs: 2
+   - NIC 1: Attachment: NAT
+4. Inside the running Ubuntu guest VM, open a terminal and run:
+   ```bash
+   nproc        # Output: 2
+   free -m      # Total ~2000 MB
+   lsblk        # Shows ~25G virtual disk (sda)
+   ping -c 3 8.8.8.8   # Confirms NAT internet connectivity
+   ```
+5. Check the .vdi file size on host (ls -lh ~/VirtualBox\ VMs/Ubuntu-Linux-VM/Ubuntu-Linux-VM.vdi) â€” because it is dynamically allocated, its actual size on disk is smaller than 25 GB until filled.
+
+
+
+
+Short & Simple Summary
+----------------------
+In this experiment, we used Oracle VirtualBox (a Type-II hypervisor that runs on top of an existing host OS) to create a virtual machine from scratch. We allocated 2 vCPUs, 2 GB RAM, a 25 GB dynamically allocated VDI virtual hard disk, and a NAT network adapter, installed Ubuntu inside the VM, and verified how host hardware is safely shared with the guest OS.
+
+
+
+
+Viva Questions & Answers
+------------------------
+1. Q: What is the difference between a Type-I and Type-II hypervisor?  
+   A: A Type-I (bare-metal) hypervisor runs directly on physical hardware (e.g., VMware ESXi, KVM, Hyper-V), whereas a Type-II (hosted) hypervisor runs as software on top of a host OS (e.g., Oracle VirtualBox, VMware Workstation).
+2. Q: What does "Dynamically Allocated" storage mean in VirtualBox?  
+   A: The .vdi file starts small and only uses host disk space as data is written inside the VM, growing up to the configured maximum limit (25 GB), instead of reserving all 25 GB immediately.
+3. Q: What happens if you allocate too much RAM or CPU to a VM?  
+   A: The host operating system will run out of resources, causing heavy swapping, sluggishness, or system crashes on both host and guest.
+4. Q: What is the purpose of NAT networking in VirtualBox?  
+   A: NAT (Network Address Translation) lets the guest VM access the internet through the host's network connection without needing a separate IP address on the local LAN.
+5. Q: What is VBoxManage?  
+   A: It is the official command-line interface (CLI) for Oracle VirtualBox used to create, configure, start, stop, and inspect VMs from the terminal.
+
+
+
+
+Optional: Steps to Perform on Windows
+-------------------------------------
+1. Install VirtualBox:
+   - Download the Windows installer from virtualbox.org (https://www.virtualbox.org/wiki/Downloads) and run it with default settings (allow virtual network driver installation).
+2. Create the VM (GUI):
+   - Open Oracle VirtualBox -> click New.
+   - Name: Ubuntu-Windows-VM, Type: Linux, Version: Ubuntu (64-bit).
+   - Select the downloaded Ubuntu .iso file under ISO Image.
+   - Allocate 2048 MB RAM and 1 or 2 CPUs.
+   - Create a 25 GB dynamically allocated VDI virtual hard disk and click Finish.
+3. Verify Settings & Install:
+   - Open Settings -> System / Storage / Network to confirm CPU, RAM, VDI/ISO, and Adapter 1 = NAT.
+   - Click Start -> complete the Ubuntu installation wizard -> restart VM and eject the ISO if prompted.
+   - (Windows PowerShell CLI alternative): Add C:\Program Files\Oracle\VirtualBox to PATH and run the exact same VBoxManage commands!
+

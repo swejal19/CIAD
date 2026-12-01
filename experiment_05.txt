@@ -1,0 +1,412 @@
+===================================================================================================
+EXPERIMENT 5: DESIGNING A MONOLITHIC APPLICATION AND REFACTORING IT INTO MICROSERVICES ARCHITECTURE
+===================================================================================================
+
+Aim: To design and implement a simple Online Shopping application using monolithic architecture and refactor it into a microservices architecture by separating it into independent services.
+
+
+
+
+Prerequisites
+-------------
+- Ubuntu Linux with internet connection
+- Java JDK 17+ and Maven (mvn), plus curl and unzip
+- Terminal (Ctrl + Alt + T)
+
+
+
+
+Steps & Commands on Ubuntu (Using Terminal)
+-------------------------------------------
+
+
+[Step 0: Install Java 17, Maven, curl, and unzip]
+
+--- [bash] ---
+sudo apt update
+sudo apt install -y openjdk-17-jdk maven curl unzip
+java -version
+mvn -version
+----------------
+
+
+
+
+[Part A: Create and Run the Monolithic Application (shopping-monolith)]
+
+
+[Step 1: Generate the Spring Boot Monolith Project]
+Use Spring Initializr directly from the terminal:
+
+--- [bash] ---
+mkdir -p ~/ciad-exp5 && cd ~/ciad-exp5
+
+curl -fL "https://start.spring.io/starter.zip" \
+  -d type=maven-project \
+  -d language=java \
+  -d groupId=com.example \
+  -d artifactId=shopping-monolith \
+  -d name=shopping-monolith \
+  -d packageName=com.example.shopping \
+  -d packaging=jar \
+  -d javaVersion=17 \
+  -d dependencies=web,data-jpa,h2 \
+  -o shopping-monolith.zip
+
+unzip -q shopping-monolith.zip -d shopping-monolith
+cd shopping-monolith
+----------------
+
+
+[Step 2: Create Product Entity]
+
+--- [bash] ---
+mkdir -p src/main/java/com/example/shopping/entity
+mkdir -p src/main/java/com/example/shopping/controller
+
+cat << 'EOF' > src/main/java/com/example/shopping/entity/Product.java
+package com.example.shopping.entity;
+
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+
+@Entity
+public class Product {
+
+    @Id
+    private int id;
+    private String name;
+    private double price;
+
+    public Product() {
+    }
+
+    public Product(int id, String name, double price) {
+        this.id = id;
+        this.name = name;
+        this.price = price;
+    }
+
+    public int getId() {
+        return id;
+    }
+
+    public void setId(int id) {
+        this.id = id;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
+    }
+
+    public double getPrice() {
+        return price;
+    }
+
+    public void setPrice(double price) {
+        this.price = price;
+    }
+}
+EOF
+----------------
+
+
+[Step 3: Create ProductController, OrderController, and CustomerController]
+
+--- [bash] ---
+cat << 'EOF' > src/main/java/com/example/shopping/controller/ProductController.java
+package com.example.shopping.controller;
+
+import com.example.shopping.entity.Product;
+import org.springframework.web.bind.annotation.*;
+import java.util.*;
+
+@RestController
+@RequestMapping("/products")
+public class ProductController {
+
+    private List<Product> products = new ArrayList<>();
+
+    @GetMapping
+    public List<Product> getProducts() {
+        return products;
+    }
+
+    @PostMapping
+    public String addProduct(@RequestBody Product product) {
+        products.add(product);
+        return "Product added successfully";
+    }
+}
+EOF
+
+cat << 'EOF' > src/main/java/com/example/shopping/controller/OrderController.java
+package com.example.shopping.controller;
+
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/orders")
+public class OrderController {
+
+    @PostMapping
+    public String createOrder() {
+        return "Order created successfully";
+    }
+
+    @GetMapping
+    public String getOrders() {
+        return "Order details";
+    }
+}
+EOF
+
+cat << 'EOF' > src/main/java/com/example/shopping/controller/CustomerController.java
+package com.example.shopping.controller;
+
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/customers")
+public class CustomerController {
+
+    @PostMapping
+    public String addCustomer() {
+        return "Customer added successfully";
+    }
+
+    @GetMapping
+    public String getCustomer() {
+        return "Customer details";
+    }
+}
+EOF
+----------------
+
+
+[Step 4: Run and Test the Monolithic Application (Port 8080)]
+Start the monolith in Terminal 1:
+
+--- [bash] ---
+cd ~/ciad-exp5/shopping-monolith
+mvn spring-boot:run
+----------------
+
+
+Open Terminal 2 and test all three modules on http://localhost:8080:
+
+--- [bash] ---
+# Add a product
+curl -X POST http://localhost:8080/products \
+  -H "Content-Type: application/json" \
+  -d '{"id": 1, "name": "Laptop", "price": 55000}'
+
+echo ""
+# Get products, orders, and customers
+curl http://localhost:8080/products && echo ""
+curl http://localhost:8080/orders && echo ""
+curl http://localhost:8080/customers && echo ""
+----------------
+
+
+When done testing Part A, go back to Terminal 1 and stop the monolith with Ctrl + C.
+
+
+
+
+[Part B: Refactor Monolith into Microservices (shopping-system)]
+
+Now separate the three modules into three independent Spring Boot projects running on ports 8081, 8082, and 8083.
+
+
+[Step 1: Create Directory Structure and Generate 3 Services]
+
+
+--- [bash] ---
+mkdir -p ~/ciad-exp5/shopping-system
+cd ~/ciad-exp5/shopping-system
+
+for svc in product-service order-service customer-service; do
+  curl -fL "https://start.spring.io/starter.zip" \
+    -d type=maven-project \
+    -d language=java \
+    -d groupId=com.example \
+    -d artifactId="$svc" \
+    -d name="$svc" \
+    -d packaging=jar \
+    -d javaVersion=17 \
+    -d dependencies=web,data-jpa,h2 \
+    -o "${svc}.zip"
+  unzip -q "${svc}.zip" -d "$svc"
+done
+----------------
+
+
+[Step 2: Configure product-service (Port 8081)]
+
+
+--- [bash] ---
+cat << 'EOF' > product-service/src/main/resources/application.properties
+server.port=8081
+spring.application.name=product-service
+EOF
+
+cat << 'EOF' > product-service/src/main/java/com/example/productservice/ProductController.java
+package com.example.productservice;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+public class ProductController {
+    @GetMapping("/products")
+    public String getProducts() {
+        return "Product Service: List of products";
+    }
+}
+EOF
+----------------
+
+
+[Step 3: Configure order-service (Port 8082)]
+
+
+--- [bash] ---
+cat << 'EOF' > order-service/src/main/resources/application.properties
+server.port=8082
+spring.application.name=order-service
+EOF
+
+cat << 'EOF' > order-service/src/main/java/com/example/orderservice/OrderController.java
+package com.example.orderservice;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+public class OrderController {
+    @GetMapping("/orders")
+    public String getOrders() {
+        return "Order Service: Order details";
+    }
+}
+EOF
+----------------
+
+
+[Step 4: Configure customer-service (Port 8083)]
+
+
+--- [bash] ---
+cat << 'EOF' > customer-service/src/main/resources/application.properties
+server.port=8083
+spring.application.name=customer-service
+EOF
+
+cat << 'EOF' > customer-service/src/main/java/com/example/customerservice/CustomerController.java
+package com.example.customerservice;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+public class CustomerController {
+    @GetMapping("/customers")
+    public String getCustomers() {
+        return "Customer Service: Customer details";
+    }
+}
+EOF
+----------------
+
+
+[Step 5: Run All Three Microservices Simultaneously]
+Open 3 separate terminals (or run them in the background):
+- Terminal 1:
+  ```bash
+  cd ~/ciad-exp5/shopping-system/product-service && mvn spring-boot:run
+  ```
+- Terminal 2:
+  ```bash
+  cd ~/ciad-exp5/shopping-system/order-service && mvn spring-boot:run
+  ```
+- Terminal 3:
+  ```bash
+  cd ~/ciad-exp5/shopping-system/customer-service && mvn spring-boot:run
+  ```
+
+
+
+
+Command Verification & Notes
+----------------------------
+- Fixed missing import from the lab manual: In Part A Step 3 of the PDF manual, ProductController.java did not include import com.example.shopping.entity.Product;, which causes a Java compilation error. The code above includes that import so it compiles cleanly.
+- Package naming in Part B: Spring Initializr strips hyphens when creating the Java root package (product-service -> com.example.productservice, order-service -> com.example.orderservice, customer-service -> com.example.customerservice). Our controller paths match those exact generated packages.
+- H2 Database & JPA note: Because spring-boot-starter-data-jpa and h2 are included in pom.xml, Spring Boot auto-configures an in-memory H2 datasource automatically on startup without extra config.
+- Port isolation: Make sure Part A (8080) is stopped and ports 8081, 8082, 8083 are free before starting Part B.
+
+
+
+
+Steps to See Expected Outcome
+-----------------------------
+1. Part A (Monolith):
+   - curl http://localhost:8080/products returns [{"id":1,"name":"Laptop","price":55000.0}].
+   - curl http://localhost:8080/orders returns Order details.
+   - curl http://localhost:8080/customers returns Customer details.
+2. Part B (Microservices): Test each independent service from a 4th terminal:
+   ```bash
+   curl http://localhost:8081/products && echo ""
+   curl http://localhost:8082/orders && echo ""
+   curl http://localhost:8083/customers && echo ""
+   ```
+   - Expected outputs:
+     - Product Service: List of products
+     - Order Service: Order details
+     - Customer Service: Customer details
+   - Fault isolation check: Press Ctrl + C on order-service (8082). Confirm 8081/products and 8083/customers still work normallyâ€”demonstrating microservices fault isolation!
+
+
+
+
+Short & Simple Summary
+----------------------
+In this experiment, we first built an Online Shopping app as a Monolith where Products, Orders, and Customers lived inside a single Spring Boot app on port 8080. Then we refactored it into a Microservices architecture by splitting it into three independent apps (product-service on 8081, order-service on 8082, customer-service on 8083), showing how each service can be developed, scaled, and deployed independently without bringing down the whole system if one fails.
+
+
+
+
+Viva Questions & Answers
+------------------------
+1. Q: What is a Monolithic Architecture?  
+   A: An architecture where all modules of an application (UI, business logic, data access for all features) are built, packaged, and deployed together as a single unit.
+2. Q: What are the key advantages of Microservices over Monolithic architecture?  
+   A: Independent deployment, independent scaling of busy services, fault isolation (one service crashing doesn't crash others), and freedom to use different tech stacks/databases per service.
+3. Q: What are the disadvantages of Microservices?  
+   A: Higher operational complexity (multiple deployments, network latency, distributed debugging, managing separate databases and service discovery).
+4. Q: Why did each microservice run on a different port (8081, 8082, 8083)?  
+   A: Two processes on the same host machine cannot bind to the same TCP port simultaneously, and each microservice runs as its own independent server process.
+5. Q: What does @RestController do in Spring Boot?  
+   A: It combines @Controller and @ResponseBody, marking the class to handle HTTP requests and serialize return values directly to JSON or text in the HTTP response.
+
+
+
+
+Optional: Steps to Perform on Windows
+-------------------------------------
+1. Install Java JDK 17+, Maven, and Postman (or use PowerShell's Invoke-RestMethod / curl.exe).
+2. Generate the projects via browser at start.spring.io (https://start.spring.io/) (Maven, Java 17, Jar, Dependencies: Spring Web, Spring Data JPA, H2 Database) and extract the .zip files.
+3. Add the same Java classes and application.properties files using VS Code or IntelliJ IDEA.
+4. Open PowerShell in each project folder and run mvn spring-boot:run.
+5. Test endpoints in Postman or PowerShell:
+   ```powershell
+   Invoke-RestMethod -Uri "http://localhost:8080/products" -Method Post -ContentType "application/json" -Body '{"id":1,"name":"Laptop","price":55000}'
+   Invoke-RestMethod -Uri "http://localhost:8081/products"
+   Invoke-RestMethod -Uri "http://localhost:8082/orders"
+   Invoke-RestMethod -Uri "http://localhost:8083/customers"
+   ```
+

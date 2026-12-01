@@ -1,0 +1,208 @@
+===================================================================
+EXPERIMENT 10: AUTO-SCALING AND MONITORING USING KUBERNETES METRICS
+===================================================================
+
+Aim: To study auto-scaling and monitoring concepts in Kubernetes by enabling Metrics Server, observing CPU/memory utilization with kubectl top, and configuring Horizontal Pod Autoscaler (HPA).
+
+
+
+
+Prerequisites
+-------------
+- Ubuntu Linux with Docker, kubectl, and Minikube installed (from Experiment 8)
+- Terminal (Ctrl + Alt + T)
+
+
+
+
+Steps & Commands on Ubuntu (Using Terminal)
+-------------------------------------------
+
+
+[Step 1: Start Minikube and Verify Node]
+--- [bash] ---
+minikube start --driver=docker
+kubectl get nodes
+----------------
+
+
+[Step 2: Enable the Metrics Server Addon]
+--- [bash] ---
+minikube addons enable metrics-server
+kubectl get pods -n kube-system
+----------------
+Wait until the metrics-server-... Pod shows READY 1/1 and STATUS Running (takes ~30â€“60 seconds).
+
+
+[Step 3: Create deployment.yaml with CPU Resource Requests and Limits]
+HPA requires CPU requests to calculate utilization percentage:
+--- [bash] ---
+mkdir -p ~/ciad-exp10 && cd ~/ciad-exp10
+
+cat << 'EOF' > deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloud-app
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: cloud-app
+  template:
+    metadata:
+      labels:
+        app: cloud-app
+    spec:
+      containers:
+      - name: cloud-app
+        image: nginx
+        resources:
+          requests:
+            cpu: "100m"
+          limits:
+            cpu: "200m"
+        ports:
+        - containerPort: 80
+EOF
+
+kubectl apply -f deployment.yaml
+kubectl get pods
+----------------
+
+
+[Step 4: Expose the Deployment via a Kubernetes Service (Needed for Load Testing)]
+--- [bash] ---
+kubectl expose deployment cloud-app --port=80 --target-port=80 --name=cloud-app-service
+kubectl get services
+----------------
+
+
+[Step 5: Check Initial Resource Utilization (Monitoring)]
+Wait ~30 seconds for Metrics Server to scrape initial Pod metrics, then run:
+--- [bash] ---
+kubectl top nodes
+kubectl top pods
+----------------
+
+
+[Step 6: Configure Horizontal Pod Autoscaler (HPA)]
+Configure HPA to maintain average CPU utilization around 60% with minimum 2 and maximum 5 replicas:
+--- [bash] ---
+kubectl autoscale deployment cloud-app --cpu-percent=60 --min=2 --max=5
+kubectl get hpa
+----------------
+
+
+[Step 7: Generate Load and Watch Auto-Scaling]
+In Terminal 1, start watching HPA changes live:
+--- [bash] ---
+kubectl get hpa -w
+----------------
+
+In Terminal 2, launch a temporary BusyBox load-generator Pod (running 4 parallel request loops to push Nginx CPU past 60% of 100m):
+--- [bash] ---
+kubectl run load-generator --image=busybox:1.28 --restart=Never -- /bin/sh -c \
+  "for i in 1 2 3 4; do (while true; do wget -q -O- http://cloud-app-service > /dev/null; done) & done; wait"
+----------------
+
+After 1â€“2 minutes, inspect Pods and utilization in Terminal 3:
+--- [bash] ---
+kubectl get hpa
+kubectl get pods
+kubectl top pods
+kubectl describe hpa cloud-app
+----------------
+
+
+[Step 8: Stop the Load and Observe Scale-Down]
+Delete the load-generator Pod:
+--- [bash] ---
+kubectl delete pod load-generator
+----------------
+Watch kubectl get hpa -w (note: Kubernetes HPA waits a default stabilization window of ~5 minutes before scaling replicas back down to 2 to prevent flapping).
+
+
+[Step 9: Final Verification & Cleanup]
+--- [bash] ---
+kubectl get deployments
+kubectl get pods
+kubectl get hpa
+kubectl top pods
+kubectl top nodes
+
+# Clean up resources
+kubectl delete hpa cloud-app
+kubectl delete service cloud-app-service
+kubectl delete -f deployment.yaml
+minikube stop
+----------------
+
+
+
+
+Command Verification & Notes
+----------------------------
+- Added kubectl expose deployment cloud-app: The PDF manual creates deployment.yaml and mentions sending load requests, without explicitly creating a Service DNS name (cloud-app-service). Exposing the deployment makes http://cloud-app-service reachable inside the cluster from load-generator.
+- Parallel loops in BusyBox: nginx serves static pages very efficiently; a single while sleep 0.01 loop often uses <10m CPU and may not cross 60% of 100m. Running 4 background while true loops in BusyBox reliably generates enough CPU load on nginx to trigger HPA scale-out (2 -> 4/5).
+- kubectl top pods delay: Metrics Server scrapes metrics every 15â€“60 seconds; if error: Metrics API not available appears initially, wait 30 seconds and re-run.
+- kubectl autoscale syntax: --cpu-percent=60 --min=2 --max=5 is valid across kubectl versions and creates an autoscaling/v2 (or v1) HPA resource targeting cloud-app.
+
+
+
+
+Steps to See Expected Outcome
+-----------------------------
+1. kubectl get pods -n kube-system: metrics-server-... is 1/1 Running.
+2. kubectl top nodes and kubectl top pods: Prints actual CPU (e.g., 1m, 2m) and Memory (e.g., 4Mi) usage.
+3. kubectl get hpa (before load): Shows TARGETS: cpu: 0%/60% (or 1%/60%), MINPODS: 2, MAXPODS: 5, REPLICAS: 2.
+4. kubectl get hpa (during load): TARGETS climbs above 60%/60% and REPLICAS scales up from 2 toward 5.
+5. kubectl describe hpa cloud-app: Under Events, shows SuccessfulRescale: New size: ...; reason: cpu resource utilization (percentage of request) above target.
+6. After deleting load-generator: CPU drops back near 0% and after the cooldown window, REPLICAS scales back down to 2.
+
+
+
+
+Short & Simple Summary
+----------------------
+In this experiment, we enabled Kubernetes Metrics Server to monitor real-time CPU and memory usage of Nodes and Pods (kubectl top), set CPU resource requests/limits in our Deployment, and configured a Horizontal Pod Autoscaler (HPA) (--cpu-percent=60 --min=2 --max=5). When we simulated heavy HTTP traffic using a load-generator Pod, HPA automatically scaled up our application Pods to handle the traffic, and scaled them back down after the load stopped.
+
+
+
+
+Viva Questions & Answers
+------------------------
+1. Q: What is Metrics Server in Kubernetes?  
+   A: Metrics Server is a cluster-wide aggregator of resource usage data. It collects CPU and memory metrics from Kubelets on each node and exposes them via the Kubernetes Metrics API for kubectl top and HPA.
+2. Q: Why must we define resources.requests.cpu in deployment.yaml for HPA to work?  
+   A: HPA calculates CPU utilization as a percentage of the requested CPU (current CPU / requested CPU). Without a CPU request, HPA shows <unknown> and cannot scale on CPU percentage.
+3. Q: What is the difference between Horizontal Scaling (HPA) and Vertical Scaling (VPA)?  
+   A: Horizontal scaling adds or removes Pod replicas (2 -> 5 Pods), whereas vertical scaling increases or decreases the CPU/RAM allocated to an existing Pod.
+4. Q: What is the difference between resource requests and limits?  
+   A: requests is the guaranteed minimum CPU/memory reserved for a container during scheduling; limits is the hard maximum ceiling the container is allowed to use.
+5. Q: Why does Kubernetes not immediately scale Pods back down the second load stops?  
+   A: HPA uses a default stabilization window (typically 5 minutes for scale-down) to avoid rapidly creating and deleting Pods ("thrashing/flapping") during brief traffic dips.
+
+
+
+
+Optional: Steps to Perform on Windows
+-------------------------------------
+1. Open PowerShell and start Minikube:
+   ```powershell
+   minikube start
+   kubectl get nodes
+   minikube addons enable metrics-server
+   kubectl get pods -n kube-system
+   ```
+   (If using Docker Desktop Kubernetes instead of Minikube, install Metrics Server manually via kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml and patch --kubelet-insecure-tls for local dev certs.)
+2. Apply deployment.yaml, expose the service, and configure HPA:
+   ```powershell
+   kubectl apply -f deployment.yaml
+   kubectl expose deployment cloud-app --port=80 --target-port=80 --name=cloud-app-service
+   kubectl top pods
+   kubectl autoscale deployment cloud-app --cpu-percent=60 --min=2 --max=5
+   kubectl get hpa
+   ```
+3. Generate load in another PowerShell window, watch kubectl get hpa -w, inspect kubectl describe hpa cloud-app, then delete load-generator and clean up.
+

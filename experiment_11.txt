@@ -1,0 +1,274 @@
+==============================================================================================
+EXPERIMENT 11: STUDY IDENTITY AND ACCESS MANAGEMENT (IAM) AND ROLE-BASED ACCESS CONTROL (RBAC)
+==============================================================================================
+
+Aim: To study and demonstrate Identity and Access Management (IAM) and Role-Based Access Control (RBAC), verify authorized vs. unauthorized access, modify permissions, and apply the Principle of Least Privilege.
+
+
+
+
+Prerequisites
+-------------
+- Ubuntu Linux with terminal (Ctrl + Alt + T)
+- Method A (AWS IAM via AWS CLI): AWS account with IAM admin permissions + AWS CLI configured (aws configure)
+- Method B (Kubernetes RBAC via kubectl + Minikube â€” Works 100% Locally Without AWS): Minikube + kubectl installed (from Experiment 8)
+
+Note: Both methods follow the exact workflow in the lab manual (cloud-student, Cloud-Viewer read-only role, testing read vs. write/delete, modifying permissions, and applying Least Privilege).
+
+
+
+
+Steps & Commands on Ubuntu (Using Terminal)
+-------------------------------------------
+
+
+[Method A: AWS IAM Using AWS CLI]
+
+
+[Step 1: Create a Test User (cloud-student)]
+
+--- [bash] ---
+aws iam create-user --user-name cloud-student
+----------------
+
+
+[Step 2: Create a Read-Only Group/Role (Cloud-Viewer) and Attach Read-Only Policy]
+
+--- [bash] ---
+aws iam create-group --group-name Cloud-Viewer
+aws iam attach-group-policy \
+  --group-name Cloud-Viewer \
+  --policy-arn arn:aws:iam::aws:policy/ReadOnlyAccess
+----------------
+
+
+[Step 3: Add cloud-student to Cloud-Viewer & Generate Access Keys]
+--- [bash] ---
+aws iam add-user-to-group --user-name cloud-student --group-name Cloud-Viewer
+
+# Create programmatic access keys for testing as cloud-student
+aws iam create-access-key --user-name cloud-student > ~/cloud-student-keys.json
+cat ~/cloud-student-keys.json
+----------------
+Configure a separate AWS CLI profile for cloud-student:
+--- [bash] ---
+chmod 600 ~/cloud-student-keys.json
+
+ACCESS_KEY=$(grep -o '"AccessKeyId": "[^"]*"' ~/cloud-student-keys.json | cut -d'"' -f4)
+SECRET_KEY=$(grep -o '"SecretAccessKey": "[^"]*"' ~/cloud-student-keys.json | cut -d'"' -f4)
+
+aws configure set aws_access_key_id "$ACCESS_KEY" --profile student-profile
+aws configure set aws_secret_access_key "$SECRET_KEY" --profile student-profile
+aws configure set region ap-south-1 --profile student-profile
+----------------
+
+
+[Step 4: Test Authorized Access (Read Operations -> Allowed)]
+Wait ~10 seconds for IAM propagation, then list S3 buckets or EC2 instances as cloud-student:
+--- [bash] ---
+aws sts get-caller-identity --profile student-profile
+aws s3 ls --profile student-profile
+aws ec2 describe-instances --profile student-profile
+----------------
+
+
+[Step 5: Test Unauthorized Access (Write/Delete Operations -> Denied)]
+Attempt to create an S3 bucket or IAM user using student-profile:
+--- [bash] ---
+aws s3 mb s3://unauthorized-test-bucket-99999 --profile student-profile
+aws iam create-user --user-name hacker-user --profile student-profile
+----------------
+Both commands will fail with AccessDenied.
+
+
+[Step 6: Modify Permissions (Grant S3 Read+Write) & Apply Least Privilege]
+Attach AmazonS3FullAccess temporarily, test write, and then apply Least Privilege by replacing full admin access with a scoped custom policy (e.g., S3 Read+Write without IAM/Delete privileges):
+--- [bash] ---
+aws iam attach-group-policy \
+  --group-name Cloud-Viewer \
+  --policy-arn arn:aws:iam::aws:policy/AmazonS3FullAccess
+
+# Verify attached policies
+aws iam list-attached-group-policies --group-name Cloud-Viewer
+
+# Apply Least Privilege: remove AmazonS3FullAccess when not needed
+aws iam detach-group-policy \
+  --group-name Cloud-Viewer \
+  --policy-arn arn:aws:iam::aws:policy/AmazonS3FullAccess
+----------------
+
+
+[Step 7: Review IAM Configuration & Clean Up]
+--- [bash] ---
+aws iam get-user --user-name cloud-student
+aws iam list-groups-for-user --user-name cloud-student
+aws iam list-attached-group-policies --group-name Cloud-Viewer
+
+# Cleanup
+aws iam remove-user-from-group --user-name cloud-student --group-name Cloud-Viewer
+aws iam detach-group-policy --group-name Cloud-Viewer --policy-arn arn:aws:iam::aws:policy/ReadOnlyAccess
+aws iam delete-group --group-name Cloud-Viewer
+aws iam delete-access-key --user-name cloud-student --access-key-id "$ACCESS_KEY"
+aws iam delete-user --user-name cloud-student
+rm -f ~/cloud-student-keys.json
+----------------
+
+
+
+
+[Method B: Kubernetes RBAC Using kubectl (100% Local on Ubuntu)]
+
+
+[Step 1: Start Minikube and Create a Test Identity (cloud-student)]
+--- [bash] ---
+minikube start --driver=docker
+mkdir -p ~/ciad-exp11 && cd ~/ciad-exp11
+
+kubectl create serviceaccount cloud-student
+----------------
+
+
+[Step 2: Create a Read-Only Role (cloud-viewer) and RoleBinding]
+--- [bash] ---
+cat << 'EOF' > role-viewer.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: default
+  name: cloud-viewer
+rules:
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list", "watch"]
+EOF
+
+cat << 'EOF' > rolebinding-viewer.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: student-viewer-binding
+  namespace: default
+subjects:
+- kind: ServiceAccount
+  name: cloud-student
+  namespace: default
+roleRef:
+  kind: Role
+  name: cloud-viewer
+  apiGroup: rbac.authorization.k8s.io
+EOF
+
+kubectl apply -f role-viewer.yaml
+kubectl apply -f rolebinding-viewer.yaml
+----------------
+
+
+[Step 3: Test Authorized vs. Unauthorized Access]
+Test permissions using --as=system:serviceaccount:default:cloud-student:
+--- [bash] ---
+# Authorized (Read) -> should return "yes" / list pods
+kubectl auth can-i get pods --as=system:serviceaccount:default:cloud-student
+kubectl get pods --as=system:serviceaccount:default:cloud-student
+
+# Unauthorized (Write / Delete) -> should return "no" / Forbidden
+kubectl auth can-i create pods --as=system:serviceaccount:default:cloud-student
+kubectl auth can-i delete pods --as=system:serviceaccount:default:cloud-student
+kubectl run test-nginx --image=nginx --as=system:serviceaccount:default:cloud-student
+----------------
+
+
+[Step 4: Modify Permissions (Read + Write) and Apply Least Privilege]
+Add create (Write) without giving delete or cluster-admin privileges:
+--- [bash] ---
+cat << 'EOF' > role-developer.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: default
+  name: cloud-viewer
+rules:
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list", "watch", "create"]
+EOF
+
+kubectl apply -f role-developer.yaml
+
+# Re-test: create is now "yes", delete is still "no" (Least Privilege)
+kubectl auth can-i get pods --as=system:serviceaccount:default:cloud-student
+kubectl auth can-i create pods --as=system:serviceaccount:default:cloud-student
+kubectl auth can-i delete pods --as=system:serviceaccount:default:cloud-student
+----------------
+
+
+[Step 5: Review RBAC Configuration & Clean Up]
+--- [bash] ---
+kubectl describe role cloud-viewer
+kubectl describe rolebinding student-viewer-binding
+
+# Cleanup
+kubectl delete -f rolebinding-viewer.yaml
+kubectl delete -f role-developer.yaml
+kubectl delete serviceaccount cloud-student
+minikube stop
+----------------
+
+
+
+
+Command Verification & Notes
+----------------------------
+- AWS JSON parsing without jq: grep -o + cut -d'"' -f4 extracts AccessKeyId and SecretAccessKey cleanly on any default Ubuntu install without needing jq.
+- Kubernetes Role vs ClusterRole: Using a namespaced Role (namespace: default) demonstrates Least Privilege by confining cloud-student strictly to the default namespace.
+- --as=system:serviceaccount:default:cloud-student: Built-in Kubernetes impersonation flag allowing an admin to verify exact effective permissions of any user or ServiceAccount directly in the terminal.
+
+
+
+
+Steps to See Expected Outcome
+-----------------------------
+1. Authorized Access:
+   - AWS CLI: aws s3 ls --profile student-profile succeeds without error.
+   - Kubernetes RBAC: kubectl auth can-i get pods --as=system:serviceaccount:default:cloud-student prints yes.
+2. Unauthorized Access:
+   - AWS CLI: aws iam create-user ... --profile student-profile prints An error occurred (AccessDenied).
+   - Kubernetes RBAC: kubectl run test-nginx ... prints Error from server (Forbidden): pods is forbidden: User "system:serviceaccount:default:cloud-student" cannot create resource "pods".
+3. After Modifying Permissions (Least Privilege):
+   - can-i create pods changes from no -> yes, while can-i delete pods stays no.
+
+
+
+
+Short & Simple Summary
+----------------------
+In this experiment, we studied IAM and RBACâ€”how cloud platforms control who can log in (Authentication) and what actions they are allowed to perform (Authorization). Instead of giving permissions directly to users, we created a read-only role/group (Cloud-Viewer), assigned our test user (cloud-student) to it, confirmed read operations worked while write/delete operations were denied, updated permissions to allow limited writes, and ensured unnecessary delete/admin rights remained blocked (Principle of Least Privilege).
+
+
+
+
+Viva Questions & Answers
+------------------------
+1. Q: What is the difference between Authentication and Authorization?  
+   A: Authentication verifies who you are (username/password, MFA, access keys). Authorization checks what you are allowed to do once authenticated (IAM policies, RBAC roles).
+2. Q: Explain Role-Based Access Control (RBAC).  
+   A: RBAC assigns permissions to Roles (e.g., Viewer, Developer, Admin) rather than individual users, and then maps Users to those Roles (User -> Role -> Permissions -> Resource).
+3. Q: What is the Principle of Least Privilege?  
+   A: Giving a user or service only the minimum permissions required to perform its assigned jobâ€”never full administrator access by defaultâ€”to minimize security risk if credentials are leaked.
+4. Q: In AWS IAM, what is the difference between an IAM User, a Group, and a Role?  
+   A: A User represents a person/service identity with long-term credentials; a Group is a collection of users sharing policies; a Role provides temporary credentials assumed by users, applications, or AWS services.
+5. Q: In Kubernetes RBAC, what is the difference between a Role and a RoleBinding?  
+   A: A Role defines what actions (verbs) are allowed on which resources; a RoleBinding attaches that Role to specific users, groups, or ServiceAccounts.
+
+
+
+
+Optional: Steps to Perform on Windows
+-------------------------------------
+1. AWS Management Console (Browser):
+   - Log in to AWS Console -> IAM -> Users -> Create user (cloud-student) -> Set console password.
+   - Go to User groups -> Create group (Cloud-Viewer) -> Attach ReadOnlyAccess -> Add cloud-student to the group.
+   - Sign in using the IAM user sign-in URL as cloud-student: verify you can view EC2/S3 resources (Allowed), then try creating/deleting a bucket or user (Access Denied).
+   - Return to Admin session -> modify permissions to Read + Write (e.g., S3 write without Admin/IAM delete) -> verify Least Privilege.
+2. Kubernetes RBAC (PowerShell):
+   - Run the exact same kubectl create serviceaccount, kubectl apply -f role-viewer.yaml, kubectl apply -f rolebinding-viewer.yaml, and kubectl auth can-i ... commands in Windows PowerShell.
+

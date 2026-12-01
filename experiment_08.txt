@@ -1,0 +1,238 @@
+======================================================================================================
+EXPERIMENT 8: DEPLOY A CONTAINERIZED APPLICATION ON KUBERNETES AND MANAGE PODS, SERVICES, AND REPLICAS
+======================================================================================================
+
+Aim: To deploy a containerized application on Kubernetes (using Minikube) and manage Pods, Deployments, Services, Replicas, and Self-Healing using kubectl and YAML configuration files.
+
+
+
+
+Prerequisites
+-------------
+- Ubuntu Linux with Docker installed and running
+- Internet connection and curl
+- Minimum 2 CPUs and 2 GB free RAM for Minikube
+- Terminal (Ctrl + Alt + T)
+
+
+
+
+Steps & Commands on Ubuntu (Using Terminal)
+-------------------------------------------
+
+
+[Step 1: Install kubectl and minikube on Ubuntu]
+(Skip if already installed.)
+--- [bash] ---
+# Install kubectl
+curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+sudo install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl
+rm kubectl
+kubectl version --client
+
+# Install minikube
+curl -LO https://github.com/kubernetes/minikube/releases/latest/download/minikube-linux-amd64
+sudo install minikube-linux-amd64 /usr/local/bin/minikube
+rm minikube-linux-amd64
+minikube version
+----------------
+(Ensure your current user can run Docker without sudo, or add to docker group: sudo usermod -aG docker $USER && newgrp docker.)
+
+
+[Step 2: Start and Verify the Kubernetes Cluster]
+--- [bash] ---
+minikube start --driver=docker
+kubectl get nodes
+kubectl version
+kubectl cluster-info
+----------------
+
+
+[Step 3: Create deployment.yaml and Deploy the Application]
+Create a working directory and write deployment.yaml (2 replicas of nginx listening on container port 80):
+--- [bash] ---
+mkdir -p ~/ciad-exp8 && cd ~/ciad-exp8
+
+cat << 'EOF' > deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloud-app
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: cloud-app
+  template:
+    metadata:
+      labels:
+        app: cloud-app
+    spec:
+      containers:
+      - name: cloud-app
+        image: nginx
+        ports:
+        - containerPort: 80
+EOF
+
+kubectl apply -f deployment.yaml
+----------------
+
+
+[Step 4: Verify Deployment and Pods]
+--- [bash] ---
+kubectl get deployments
+kubectl get pods
+----------------
+Wait until both Pods show READY 1/1 and STATUS Running (you can run kubectl get pods -w and press Ctrl + C once Running).
+
+
+[Step 5: Create service.yaml to Expose the Application]
+--- [bash] ---
+cat << 'EOF' > service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: cloud-app-service
+spec:
+  selector:
+    app: cloud-app
+  ports:
+  - port: 80
+    targetPort: 80
+  type: NodePort
+EOF
+
+kubectl apply -f service.yaml
+kubectl get services
+----------------
+
+
+[Step 6: Access the Application Through the Kubernetes Service]
+Get the Minikube service URL and test it directly from the Ubuntu terminal with curl:
+--- [bash] ---
+minikube service cloud-app-service --url
+----------------
+(In a second terminal or using the printed URL, e.g. http://192.168.49.2:3xxxx:)
+--- [bash] ---
+curl $(minikube service cloud-app-service --url)
+----------------
+(Tip: If minikube service ... --url opens a tunnel that blocks the terminal, copy the URL it prints and run curl <URL> in a new terminal tab, or run kubectl port-forward service/cloud-app-service 8080:80 and curl http://localhost:8080.)
+
+
+[Step 7: Scale Replicas Up (2 -> 4) and Down (4 -> 2)]
+--- [bash] ---
+# Scale up to 4 replicas
+kubectl scale deployment cloud-app --replicas=4
+kubectl get pods
+
+# Scale down to 2 replicas
+kubectl scale deployment cloud-app --replicas=2
+kubectl get pods
+----------------
+
+
+[Step 8: Demonstrate Pod Self-Healing]
+Pick one running Pod name from kubectl get pods and delete it:
+--- [bash] ---
+POD_NAME=$(kubectl get pods -l app=cloud-app -o jsonpath='{.items[0].metadata.name}')
+echo "Deleting Pod: $POD_NAME"
+kubectl delete pod "$POD_NAME"
+
+# Immediately observe Kubernetes automatically creating a replacement Pod
+kubectl get pods
+----------------
+
+
+[Step 9: Inspect Kubernetes Resources]
+--- [bash] ---
+kubectl get pods
+kubectl get deployments
+kubectl get services
+kubectl describe deployment cloud-app
+----------------
+
+
+[Step 10: Clean Up Resources]
+--- [bash] ---
+kubectl delete -f deployment.yaml
+kubectl delete -f service.yaml
+minikube stop
+----------------
+
+
+
+
+Command Verification & Notes
+----------------------------
+- --driver=docker on minikube start: Explicitly sets the Docker driver (standard on Ubuntu when Docker is installed) and avoids driver auto-detection issues.
+- User permissions for Minikube + Docker: Minikube's docker driver refuses to run as root unless configured; running sudo usermod -aG docker $USER && newgrp docker before minikube start ensures minikube start runs smoothly as your regular user.
+- YAML indentation: Both deployment.yaml and service.yaml have verified Kubernetes apps/v1 and v1 indentation.
+- POD_NAME lookup: Using kubectl get pods -l app=cloud-app -o jsonpath='{.items[0].metadata.name}' saves manually copy-pasting the random Pod suffix when testing self-healing.
+
+
+
+
+Steps to See Expected Outcome
+-----------------------------
+1. kubectl get nodes: Shows minikube in Ready state.
+2. kubectl get pods after apply: Displays 2 Pods named cloud-app-xxxxxxxxxx-xxxxx with status Running.
+3. kubectl get services: Shows cloud-app-service of type NodePort with a port mapping like 80:3xxxx/TCP.
+4. curl <service-url>: Outputs Nginx's "Welcome to nginx!" HTML page.
+5. Scaling: --replicas=4 creates 4 Pods; --replicas=2 terminates 2 Pods leaving 2 running.
+6. Self-healing: Immediately after kubectl delete pod <pod-name>, kubectl get pods shows the deleted Pod Terminating and a brand new replacement Pod starting (ContainerCreating -> Running) to maintain replicas: 2.
+
+
+
+
+Short & Simple Summary
+----------------------
+In this experiment, we used Kubernetes (Minikube) to orchestrate our containerized Nginx app. We created a Deployment (deployment.yaml) to maintain 2 Pod replicas, exposed them through a stable Service (service.yaml), tested scaling up to 4 Pods and back down to 2, and proved self-healing by deleting a Pod and watching Kubernetes automatically spin up a replacement.
+
+
+
+
+Viva Questions & Answers
+------------------------
+1. Q: What is a Pod in Kubernetes?  
+   A: A Pod is the smallest deployable unit in Kubernetes. It wraps one or more tightly coupled containers that share networking (IP address) and storage.
+2. Q: Why do we need a Kubernetes Service if Pods already have IP addresses?  
+   A: Pods are ephemeralâ€”when a Pod dies or scales, its IP changes. A Service provides a permanent, stable network endpoint and load balances traffic across matching Pods.
+3. Q: What is the difference between a Pod and a Deployment?  
+   A: A Pod is a single running instance; a Deployment is a controller that manages Pod replicas, rolling updates, and self-healing to maintain the desired state.
+4. Q: How did you observe Kubernetes self-healing in this experiment?  
+   A: When we manually deleted one Pod with kubectl delete pod, the Deployment controller detected only 1 of 2 desired replicas remained and immediately created a new Pod.
+5. Q: What does type: NodePort do in service.yaml?  
+   A: It exposes the Service on a static port (range 30000â€“32767) on the cluster node's IP address so external clients can access it.
+
+
+
+
+Optional: Steps to Perform on Windows
+-------------------------------------
+1. Start Kubernetes:
+   - Either open Docker Desktop -> Settings -> Kubernetes -> Enable Kubernetes -> Apply & Restart, OR install Minikube (winget install Kubernetes.minikube and winget install Kubernetes.kubectl) and run minikube start in PowerShell.
+2. Create deployment.yaml and service.yaml in a folder using VS Code or Notepad.
+3. Run kubectl commands in PowerShell:
+   ```powershell
+   kubectl get nodes
+   kubectl apply -f deployment.yaml
+   kubectl get deployments
+   kubectl get pods
+   kubectl apply -f service.yaml
+   kubectl get services
+   ```
+4. Access the app:
+   - If using Minikube: minikube service cloud-app-service
+   - If using Docker Desktop Kubernetes: check the NodePort from kubectl get services (e.g., 80:31234/TCP) and open http://localhost:31234 in your browser.
+5. Scale, test self-healing, and clean up:
+   ```powershell
+   kubectl scale deployment cloud-app --replicas=4
+   kubectl get pods
+   kubectl scale deployment cloud-app --replicas=2
+   kubectl delete pod <pod-name>
+   kubectl get pods
+   kubectl delete -f deployment.yaml
+   kubectl delete -f service.yaml
+   ```
+

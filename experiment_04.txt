@@ -1,0 +1,203 @@
+===========================================================================================================
+EXPERIMENT 4: BUILDING A CUSTOM DOCKER IMAGE USING A DOCKERFILE AND MANAGING IMAGES IN A CONTAINER REGISTRY
+===========================================================================================================
+
+Aim: To build a custom Docker image using a Dockerfile and manage the image by tagging, pushing, and pulling it from a container registry (Docker Hub).
+
+
+
+
+Prerequisites
+-------------
+- Ubuntu Linux with Docker installed and running (from Experiment 3)
+- A free Docker Hub account (hub.docker.com (https://hub.docker.com/))
+- Terminal (Ctrl + Alt + T) and internet connection
+
+
+
+
+Steps & Commands on Ubuntu (Using Terminal)
+-------------------------------------------
+
+
+[Step 1: Create a Working Directory]
+
+--- [bash] ---
+mkdir -p ~/docker-custom-image
+cd ~/docker-custom-image
+----------------
+
+
+[Step 2: Create the Custom HTML Web Page (index.html)]
+
+--- [bash] ---
+cat << 'EOF' > index.html
+<!DOCTYPE html>
+<html>
+<head>
+    <title>My Custom Docker Image</title>
+</head>
+<body>
+    <h1>Hello from My Custom Docker Image!</h1>
+    <p>This web page is running inside an Nginx Docker container.</p>
+</body>
+</html>
+EOF
+----------------
+
+
+[Step 3: Create the Dockerfile]
+Create a file named exactly Dockerfile (with no file extension):
+
+--- [bash] ---
+cat << 'EOF' > Dockerfile
+FROM nginx:latest
+COPY index.html /usr/share/nginx/html/index.html
+EXPOSE 80
+EOF
+----------------
+
+
+[Step 4: Build and Verify the Custom Docker Image]
+
+--- [bash] ---
+sudo docker build -t mynginx:1.0 .
+sudo docker images
+----------------
+
+
+[Step 5: Run and Test the Custom Image Locally]
+
+--- [bash] ---
+sudo docker run -d --name customnginx -p 8080:80 mynginx:1.0
+sudo docker ps
+curl http://localhost:8080
+----------------
+
+
+[Step 6: Stop the Local Test Container]
+
+--- [bash] ---
+sudo docker stop customnginx
+sudo docker ps -a
+----------------
+
+
+[Step 7: Log in to Docker Hub and Tag the Image]
+Replace YOUR_USERNAME with your actual Docker Hub username (also create a repository named mynginx on Docker Hub, or docker push will create it automatically for public repos):
+
+--- [bash] ---
+sudo docker login
+sudo docker tag mynginx:1.0 YOUR_USERNAME/mynginx:1.0
+sudo docker images
+----------------
+
+
+[Step 8: Push the Image to Docker Hub]
+
+--- [bash] ---
+sudo docker push YOUR_USERNAME/mynginx:1.0
+----------------
+
+
+[Step 9: Remove Local Copies (Optional Test) & Pull from Docker Hub]
+To prove the image downloads cleanly from the registry:
+
+--- [bash] ---
+sudo docker rm customnginx
+sudo docker rmi mynginx:1.0 YOUR_USERNAME/mynginx:1.0
+sudo docker pull YOUR_USERNAME/mynginx:1.0
+----------------
+
+
+[Step 10: Run the Pulled Registry Image]
+
+--- [bash] ---
+sudo docker run -d --name registrynginx -p 8081:80 YOUR_USERNAME/mynginx:1.0
+sudo docker ps
+curl http://localhost:8081
+----------------
+
+
+[Step 11: Clean Up]
+
+--- [bash] ---
+sudo docker stop registrynginx
+sudo docker rm registrynginx
+----------------
+
+
+
+
+Command Verification & Notes
+----------------------------
+- Dockerfile filename: Case-sensitive on Linux (Dockerfile, capital D, no .txt extension). cat << 'EOF' > Dockerfile creates it accurately.
+- Build context .: The trailing . in docker build -t mynginx:1.0 . tells Docker to use the current directory so COPY index.html ... finds index.html.
+- YOUR_USERNAME placeholder: Remember to replace YOUR_USERNAME with your lowercase Docker Hub username (Docker repository names must be lowercase).
+- sudo docker login: Prompts for Docker Hub username and password / Personal Access Token (PAT). If using sudo, credentials are saved under /root/.docker/config.json. (If your user is in the docker group, run all commands without sudo consistently.)
+- Ports 8080 and 8081: Using 8081 in Step 10 avoids port conflict if customnginx was still running on 8080.
+
+
+
+
+Steps to See Expected Outcome
+-----------------------------
+1. sudo docker build -t mynginx:1.0 .: Builds layers cleanly and prints Successfully tagged mynginx:1.0 (or naming to docker.io/library/mynginx:1.0 done).
+2. sudo docker images: Lists mynginx with tag 1.0.
+3. curl http://localhost:8080: Outputs <h1>Hello from My Custom Docker Image!</h1>.
+4. sudo docker push YOUR_USERNAME/mynginx:1.0: Uploads layers and prints the image digest (sha256:...).
+5. Docker Hub Web Check: Opening https://hub.docker.com/r/YOUR_USERNAME/mynginx in a browser shows tag 1.0.
+6. curl http://localhost:8081: Outputs the exact same custom HTML page from the image pulled fresh from Docker Hub.
+
+
+
+
+Short & Simple Summary
+----------------------
+In this experiment, we created a Dockerfile that starts from the official nginx:latest image and replaces its default homepage with our custom index.html. We built the custom image (mynginx:1.0), tested it locally on port 8080, tagged it with our Docker Hub username, pushed it to Docker Hub (a cloud container registry), pulled it back down, and ran it on port 8081.
+
+
+
+
+Viva Questions & Answers
+------------------------
+1. Q: What is a Dockerfile?  
+   A: A Dockerfile is a plain-text script containing step-by-step instructions (FROM, COPY, RUN, EXPOSE, etc.) used by Docker to automatically build a Docker image.
+2. Q: What is the purpose of the FROM and COPY instructions?  
+   A: FROM sets the base image to build upon (e.g., nginx:latest), and COPY copies files from the host directory into the image filesystem.
+3. Q: What does the dot (.) at the end of docker build -t mynginx:1.0 . mean?  
+   A: It specifies the build contextâ€”the current directory where Docker looks for the Dockerfile and any files referenced by COPY or ADD.
+4. Q: Why do we need docker tag before docker push?  
+   A: Docker Hub requires images to follow the naming format <registry_username>/<repository>:<tag>. Tagging links the local image to your Docker Hub repository path.
+5. Q: Does EXPOSE 80 automatically publish port 80 to the host?  
+   A: No, EXPOSE is only documentation indicating which port the app listens on inside the container. You still need -p 8080:80 in docker run to publish it to the host.
+
+
+
+
+Optional: Steps to Perform on Windows
+-------------------------------------
+1. Open PowerShell and create the folder & files:
+   ```powershell
+   mkdir docker-custom-image
+   cd docker-custom-image
+   ```
+2. Using Notepad or VS Code, create index.html and Dockerfile (in Notepad, choose Save as type: All Files so it does not become Dockerfile.txt).
+3. Run the Docker commands in PowerShell:
+   ```powershell
+   docker build -t mynginx:1.0 .
+   docker images
+   docker run -d --name customnginx -p 8080:80 mynginx:1.0
+   ```
+   Open http://localhost:8080 in a browser to see your custom page.
+4. Stop, tag, push, pull, and test from Docker Hub:
+   ```powershell
+   docker stop customnginx
+   docker login
+   docker tag mynginx:1.0 YOUR_USERNAME/mynginx:1.0
+   docker push YOUR_USERNAME/mynginx:1.0
+   docker pull YOUR_USERNAME/mynginx:1.0
+   docker run -d --name registrynginx -p 8081:80 YOUR_USERNAME/mynginx:1.0
+   ```
+   Verify in browser at http://localhost:8081.
+

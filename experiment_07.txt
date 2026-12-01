@@ -1,0 +1,228 @@
+================================================================================
+EXPERIMENT 7: CONTAINERIZE A CLOUD-NATIVE APPLICATION AND DEPLOY IT USING DOCKER
+================================================================================
+
+Aim: To containerize a Java Spring Boot cloud-native application using Docker, build a Docker image via a Dockerfile, and run and manage it as a Docker container.
+
+
+
+
+Prerequisites
+-------------
+- Ubuntu Linux with Java JDK 17+, Maven, and Docker (docker.io) installed
+- Internet connection
+- Terminal (Ctrl + Alt + T)
+
+
+
+
+Steps & Commands on Ubuntu (Using Terminal)
+-------------------------------------------
+
+
+[Step 1: Verify Java, Maven, and Docker Installations]
+--- [bash] ---
+java -version
+mvn -version
+docker --version
+sudo systemctl start docker
+----------------
+
+
+[Step 2: Create the Spring Boot Project (cloudapp)]
+--- [bash] ---
+mkdir -p ~/ciad-exp7 && cd ~/ciad-exp7
+
+curl -fL "https://start.spring.io/starter.zip" \
+  -d type=maven-project \
+  -d language=java \
+  -d groupId=com.example \
+  -d artifactId=cloudapp \
+  -d name=cloudapp \
+  -d packageName=com.example.cloudapp \
+  -d packaging=jar \
+  -d javaVersion=17 \
+  -d dependencies=web \
+  -o cloudapp.zip
+
+unzip -q cloudapp.zip -d cloudapp
+cd cloudapp
+----------------
+
+
+[Step 3: Create HelloController.java]
+--- [bash] ---
+cat << 'EOF' > src/main/java/com/example/cloudapp/HelloController.java
+package com.example.cloudapp;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+public class HelloController {
+
+    @GetMapping("/hello")
+    public String hello() {
+        return "Hello! Java Cloud-Native Application is Running in Docker.";
+    }
+}
+EOF
+----------------
+
+
+[Step 4: Test the Application Locally First (Optional Sanity Check)]
+--- [bash] ---
+mvn spring-boot:run
+----------------
+In another terminal:
+--- [bash] ---
+curl http://localhost:8080/hello
+----------------
+Press Ctrl + C in the first terminal to stop the local Spring Boot server before running inside Docker (so port 8080 is free).
+
+
+[Step 5: Package the Application into an Executable JAR]
+--- [bash] ---
+mvn clean package -DskipTests
+ls -lh target/*.jar
+----------------
+This produces target/cloudapp-0.0.1-SNAPSHOT.jar.
+
+
+[Step 6: Create the Dockerfile]
+Create Dockerfile in the project root (~/ciad-exp7/cloudapp):
+--- [bash] ---
+cat << 'EOF' > Dockerfile
+FROM eclipse-temurin:17-jre
+
+WORKDIR /app
+
+COPY target/*.jar app.jar
+
+EXPOSE 8080
+
+ENTRYPOINT ["java", "-jar", "app.jar"]
+EOF
+----------------
+
+
+[Step 7: Build and Verify the Docker Image]
+--- [bash] ---
+sudo docker build -t java-cloud-app .
+sudo docker images
+----------------
+
+
+[Step 8: Run and Verify the Docker Container]
+--- [bash] ---
+sudo docker run -d -p 8080:8080 --name java-cloud-container java-cloud-app
+sudo docker ps
+----------------
+
+
+[Step 9: Test the Containerized Application]
+--- [bash] ---
+curl http://localhost:8080/hello
+----------------
+
+
+[Step 10: View Container Logs]
+--- [bash] ---
+sudo docker logs java-cloud-container
+# Optional live logs (press Ctrl + C to exit):
+# sudo docker logs -f java-cloud-container
+----------------
+
+
+[Step 11: Stop, Restart, and Clean Up Container & Image]
+--- [bash] ---
+# Stop container
+sudo docker stop java-cloud-container
+sudo docker ps
+
+# Start container again and re-test
+sudo docker start java-cloud-container
+sudo docker ps
+sleep 3
+curl http://localhost:8080/hello
+
+# Remove container and image (cleanup)
+sudo docker stop java-cloud-container
+sudo docker rm java-cloud-container
+sudo docker rmi java-cloud-app
+sudo docker images
+----------------
+
+
+
+
+Command Verification & Notes
+----------------------------
+- Artifact lowercase (cloudapp): Spring Initializr artifact cloudapp generates com.example.cloudapp package and target/cloudapp-0.0.1-SNAPSHOT.jar.
+- COPY target/.jar app.jar note: mvn clean package generates both cloudapp-0.0.1-SNAPSHOT.jar (executable fat JAR) and cloudapp-0.0.1-SNAPSHOT.jar.original (plain JAR). Since the wildcard .jar only matches files ending in .jar (not .jar.original), COPY target/*.jar app.jar copies only the executable fat JAR!
+- eclipse-temurin:17-jre: Lighter than a full JDK image because the JAR is already compiled; matches the manual cleanly.
+- -DskipTests: Speeds up packaging if no extra tests are needed, though running full mvn clean package also works.
+- Wait 2â€“3 seconds after docker run / docker start: Java Spring Boot takes ~2 seconds to initialize Tomcat before curl http://localhost:8080/hello responds.
+
+
+
+
+Steps to See Expected Outcome
+-----------------------------
+1. mvn clean package: Prints BUILD SUCCESS and creates target/cloudapp-0.0.1-SNAPSHOT.jar.
+2. sudo docker build -t java-cloud-app .: Builds cleanly and sudo docker images lists java-cloud-app.
+3. sudo docker ps: Displays java-cloud-container with status Up ... and 0.0.0.0:8080->8080/tcp.
+4. curl http://localhost:8080/hello: Prints:
+   ```text
+   Hello! Java Cloud-Native Application is Running in Docker.
+   ```
+5. sudo docker logs java-cloud-container: Shows Spring Boot startup banner and Started CloudappApplication in ... seconds.
+
+
+
+
+Short & Simple Summary
+----------------------
+In this experiment, we created a Java Spring Boot REST API (/hello), compiled it into an executable JAR file using Maven, and wrote a Dockerfile using a lightweight Java 17 JRE base image (eclipse-temurin:17-jre). We then built a portable Docker image (java-cloud-app), ran it inside a Docker container on port 8080, checked its logs, and tested container lifecycle commands (stop, start, rm, rmi).
+
+
+
+
+Viva Questions & Answers
+------------------------
+1. Q: Why do we package a Spring Boot app as a JAR before putting it in a Docker image?  
+   A: Spring Boot builds an executable "fat JAR" containing an embedded Tomcat server and all dependencies, so the Docker container only needs a Java Runtime (JRE) to run java -jar app.jar.
+2. Q: Why use eclipse-temurin:17-jre instead of eclipse-temurin:17-jdk in the Dockerfile?  
+   A: The JRE image contains only what is needed to run compiled Java bytecode, making the Docker image significantly smaller and more secure than a full JDK image.
+3. Q: What is the difference between WORKDIR, COPY, and ENTRYPOINT in a Dockerfile?  
+   A: WORKDIR sets the active directory inside the container; COPY copies files from the host into the container; ENTRYPOINT defines the main executable command that runs when the container starts.
+4. Q: How do you check what is happening inside a running Spring Boot container?  
+   A: Use docker logs <container_name> (or docker logs -f <container_name> to stream logs live).
+5. Q: What happens if you try docker rmi java-cloud-app while a container created from it still exists?  
+   A: Docker prevents deletion until you stop and remove any containers referencing that image (docker rm).
+
+
+
+
+Optional: Steps to Perform on Windows
+-------------------------------------
+1. Install Java JDK 17+, Maven, and Docker Desktop for Windows.
+2. Create the Spring Boot project on start.spring.io (https://start.spring.io/) (Group: com.example, Artifact: cloudapp, Dependency: Spring Web, Java 17) and extract it.
+3. Add HelloController.java and create the Dockerfile in the project root.
+4. Run in PowerShell inside the cloudapp folder:
+   ```powershell
+   mvn clean package
+   docker build -t java-cloud-app .
+   docker images
+   docker run -d -p 8080:8080 --name java-cloud-container java-cloud-app
+   docker ps
+   ```
+5. Open http://localhost:8080/hello in your browser to see Hello! Java Cloud-Native Application is Running in Docker..
+6. Check logs and clean up:
+   ```powershell
+   docker logs java-cloud-container
+   docker stop java-cloud-container
+   docker rm java-cloud-container
+   docker rmi java-cloud-app
+   ```
+

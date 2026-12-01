@@ -1,0 +1,256 @@
+==========================================================================
+EXPERIMENT 9: EXPLORE CLOUD STORAGE SERVICES AND MANAGED DATABASE SERVICES
+==========================================================================
+
+Aim: To explore cloud object storage services (e.g., Amazon S3) and managed relational database services (e.g., Amazon RDS MySQL) using a cloud platform or local simulator.
+
+
+
+
+Prerequisites
+-------------
+- Ubuntu Linux with internet connection
+- Option 1 (Cloud Platform): AWS account + AWS CLI v2 configured (aws configure), plus mysql-client
+- Option 2 (Local Cloud Simulator, No AWS Account Needed): Docker installed (uses MinIO as an S3-compatible object storage simulator and MySQL container)
+- Terminal (Ctrl + Alt + T)
+
+
+
+
+Steps & Commands on Ubuntu (Using Terminal)
+-------------------------------------------
+
+
+[Part A: Cloud Object Storage (Amazon S3 via AWS CLI)]
+
+
+[Step 1: Verify AWS CLI & Create Sample Files]
+(If AWS CLI is not installed yet, see Experiment 1 Step 1.)
+--- [bash] ---
+aws --version
+mkdir -p ~/ciad-exp9 && cd ~/ciad-exp9
+
+echo "Hello Cloud Object Storage!" > sample.txt
+echo "Lecture notes for CIAD lab" > notes.txt
+echo "Sample PDF report placeholder" > report.pdf
+----------------
+
+
+[Step 2: Create a Globally Unique S3 Bucket]
+Replace YOUR_INITIALS_123 with unique lowercase letters/numbers (S3 bucket names must be globally unique across all AWS accounts):
+--- [bash] ---
+BUCKET="cloud-storage-lab-01-YOUR_INITIALS_123"
+REGION="ap-south-1"
+
+aws s3 mb "s3://$BUCKET" --region "$REGION"
+aws s3 ls
+----------------
+
+
+[Step 3: Upload an Object & View Object Properties/Metadata]
+--- [bash] ---
+aws s3 cp sample.txt "s3://$BUCKET/sample.txt"
+aws s3 ls "s3://$BUCKET/"
+
+# View object size, storage class, last modified time, and metadata
+aws s3api head-object --bucket "$BUCKET" --key sample.txt
+----------------
+
+
+[Step 4: Download the Object Locally]
+--- [bash] ---
+aws s3 cp "s3://$BUCKET/sample.txt" downloaded_sample.txt
+cat downloaded_sample.txt
+----------------
+
+
+[Step 5: Create a Logical Folder (documents/) and Upload Files]
+--- [bash] ---
+aws s3 cp notes.txt "s3://$BUCKET/documents/notes.txt"
+aws s3 cp report.pdf "s3://$BUCKET/documents/report.pdf"
+aws s3 ls "s3://$BUCKET/" --recursive
+----------------
+
+
+[Step 6: Delete an Object and Verify]
+--- [bash] ---
+aws s3 rm "s3://$BUCKET/sample.txt"
+aws s3 ls "s3://$BUCKET/" --recursive
+----------------
+
+(Optional cleanup after completing Part A:)
+--- [bash] ---
+aws s3 rb "s3://$BUCKET" --force
+----------------
+
+
+
+
+[Part B: Managed Database Service (Amazon RDS MySQL + mysql-client)]
+
+
+[Step 1: Install MySQL Client on Ubuntu]
+--- [bash] ---
+sudo apt update
+sudo apt install -y mysql-client
+mysql --version
+----------------
+
+
+[Step 2: Create a Managed MySQL Database Instance via AWS CLI]
+(If using AWS Console, create an RDS MySQL Free Tier instance named cloud-db-lab with username admin and Public Access enabled. Or run via CLI:)
+--- [bash] ---
+aws rds create-db-instance \
+  --db-instance-identifier cloud-db-lab \
+  --db-instance-class db.t3.micro \
+  --engine mysql \
+  --master-username admin \
+  --master-user-password "CloudLabPassword123!" \
+  --allocated-storage 20 \
+  --publicly-accessible \
+  --region ap-south-1
+----------------
+Wait for the DB instance to become available (typically 3â€“5 minutes) and fetch its endpoint:
+--- [bash] ---
+aws rds wait db-instance-available --db-instance-identifier cloud-db-lab --region ap-south-1
+
+DB_ENDPOINT=$(aws rds describe-db-instances \
+  --db-instance-identifier cloud-db-lab \
+  --region ap-south-1 \
+  --query 'DBInstances[0].Endpoint.Address' \
+  --output text)
+
+echo "RDS Endpoint: $DB_ENDPOINT"
+----------------
+(Ensure your RDS Security Group allows inbound TCP port 3306 from your IP address before connecting.)
+
+
+[Step 3: Connect to the Database and Run SQL Operations]
+Connect using mysql (enter your password when prompted):
+--- [bash] ---
+mysql -h "$DB_ENDPOINT" -u admin -p
+----------------
+
+Once inside the mysql> prompt, execute the following SQL commands:
+--- [sql] ---
+CREATE DATABASE cloudlab;
+USE cloudlab;
+
+CREATE TABLE students (
+    id INT PRIMARY KEY,
+    name VARCHAR(50),
+    department VARCHAR(50),
+    marks INT
+);
+
+INSERT INTO students VALUES
+(1, 'Rahul', 'Computer Science', 85),
+(2, 'Priya', 'Information Technology', 90),
+(3, 'Amit', 'Computer Science', 78);
+
+SELECT * FROM students;
+
+UPDATE students SET marks = 88 WHERE id = 1;
+SELECT * FROM students;
+
+DELETE FROM students WHERE id = 3;
+SELECT * FROM students;
+
+EXIT;
+----------------
+
+
+[Step 4: Clean Up RDS Instance (Avoid Charges)]
+--- [bash] ---
+aws rds delete-db-instance \
+  --db-instance-identifier cloud-db-lab \
+  --skip-final-snapshot \
+  --region ap-south-1
+----------------
+
+
+
+
+[Offline/No-AWS Simulator Alternative (Docker MinIO + MySQL on Ubuntu)]
+If you do not have an AWS account, you can simulate both S3 and Managed MySQL locally in Docker:
+--- [bash] ---
+# 1. Start local S3-compatible object storage (MinIO)
+sudo docker run -d --name minio-s3 -p 9000:9000 -p 9001:9001 \
+  -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
+  quay.io/minio/minio server /data --console-address ":9001"
+
+# Use aws cli against local MinIO endpoint:
+AWS_ACCESS_KEY_ID=minioadmin AWS_SECRET_ACCESS_KEY=minioadmin \
+  aws --endpoint-url http://localhost:9000 s3 mb s3://cloud-storage-lab-01
+
+# 2. Start local MySQL server for Part B SQL practice
+sudo docker run -d --name mysql-lab -p 3306:3306 \
+  -e MYSQL_ROOT_PASSWORD=CloudLabPassword123! \
+  mysql:8.0
+
+# Wait ~15 seconds for MySQL init, then connect:
+sleep 15
+mysql -h 127.0.0.1 -P 3306 -u root -p
+----------------
+
+
+
+
+Command Verification & Notes
+----------------------------
+- aws s3 mb unique bucket naming: S3 bucket names are globally shared across all AWS users, so cloud-storage-lab-01 alone may already be taken. Appending unique initials/digits ensures creation succeeds.
+- aws s3api head-object: Correctly retrieves ContentLength, LastModified, ETag, and StorageClass from the Ubuntu terminal without opening the console.
+- mysql -h 127.0.0.1 (for Docker fallback): Using 127.0.0.1 instead of localhost forces TCP port 3306 instead of a local Unix socket file, which is required when connecting to a Dockerized MySQL container.
+- --skip-final-snapshot: Ensures aws rds delete-db-instance deletes the lab DB cleanly without creating an extra paid snapshot.
+
+
+
+
+Steps to See Expected Outcome
+-----------------------------
+1. Part A (S3):
+   - aws s3 ls s3://$BUCKET/ --recursive lists documents/notes.txt and documents/report.pdf, while sample.txt disappears after aws s3 rm.
+   - cat downloaded_sample.txt prints Hello Cloud Object Storage!.
+2. Part B (Database):
+   - Initial SELECT * FROM students; displays 3 rows (Rahul 85, Priya 90, Amit 78).
+   - After UPDATE: Rahul's marks show 88.
+   - After DELETE: Only 2 rows remain (id 1 and 2).
+
+
+
+
+Short & Simple Summary
+----------------------
+In this experiment, we explored two core cloud data services: Cloud Object Storage (Amazon S3) and Managed Relational Databases (Amazon RDS MySQL). For storage, we created a bucket, uploaded/downloaded files, organized objects into a documents/ folder, inspected metadata, and deleted an object. For databases, we provisioned a managed MySQL instance, connected from Ubuntu terminal, created a cloudlab database and students table, and performed SQL CRUD operations (INSERT, SELECT, UPDATE, DELETE) without manually installing or maintaining database server hardware.
+
+
+
+
+Viva Questions & Answers
+------------------------
+1. Q: What is Object Storage, and how is it different from traditional file storage?  
+   A: Object storage (like Amazon S3) stores data as discrete objects (file + metadata + unique ID) inside flat buckets accessed over HTTP/API, rather than a hierarchical OS filesystem tree. Folders like documents/ are just key name prefixes.
+2. Q: Why must S3 bucket names be globally unique?  
+   A: S3 uses a global namespace to construct unique HTTPS URLs (e.g., https://<bucket-name>.s3.amazonaws.com), so no two AWS accounts can own the same bucket name simultaneously.
+3. Q: What does a "Managed Database Service" (like Amazon RDS) manage for you?  
+   A: The cloud provider handles hardware provisioning, OS/DB patching, automated backups, monitoring, and high availability, while you focus on schemas, queries, and data.
+4. Q: What is the difference between SQL UPDATE and DELETE?  
+   A: UPDATE modifies existing column values in matching rows, whereas DELETE removes entire rows from the table.
+5. Q: Why should you always include a WHERE clause in UPDATE and DELETE?  
+   A: Without a WHERE clause, the command updates or deletes every single row in the table.
+
+
+
+
+Optional: Steps to Perform on Windows
+-------------------------------------
+1. Part A (Amazon S3 via AWS Console):
+   - Log in to AWS Management Console -> S3 -> Create bucket -> Enter a unique bucket name (e.g., cloud-storage-lab-01-<yourname>) and region (Asia Pacific (Mumbai) ap-south-1).
+   - Open the bucket -> Upload sample.txt -> Click the file to inspect Size, Storage class, URI, and Metadata -> Click Download.
+   - Click Create folder -> name it documents -> Upload notes.txt and report.pdf inside it -> Select sample.txt and click Delete.
+2. Part B (Amazon RDS via AWS Console + MySQL Workbench / CLI):
+   - Open AWS RDS -> Create database -> MySQL (Free tier template, DB identifier cloud-db-lab, username admin, enable Public access).
+   - Allow port 3306 in the VPC Security Group inbound rules.
+   - Connect using MySQL Workbench or Command Prompt (mysql -h <endpoint> -u admin -p) and run the same SQL CREATE, INSERT, SELECT, UPDATE, DELETE statements.
+   - Delete the RDS instance and empty/delete the S3 bucket when finished.
+

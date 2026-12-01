@@ -1,0 +1,329 @@
+===============================================================================
+EXPERIMENT 6: DEVELOP AND TEST RESTFUL APIS FOR MICROSERVICES USING SPRING BOOT
+===============================================================================
+
+Aim: To develop and test RESTful CRUD APIs for a microservice (product-service) using Spring Boot, Spring Data JPA, and an H2 in-memory database.
+
+
+
+
+Prerequisites
+-------------
+- Ubuntu Linux with Java JDK 17+ and Maven (mvn), curl, unzip
+- Terminal (Ctrl + Alt + T)
+
+
+
+
+Steps & Commands on Ubuntu (Using Terminal)
+-------------------------------------------
+
+
+[Step 1: Ensure Java 17 and Maven Are Installed]
+--- [bash] ---
+java -version || sudo apt update && sudo apt install -y openjdk-17-jdk maven curl unzip
+mvn -version
+
+or 
+
+sudo apt update
+sudo apt install -y openjdk-17-jdk maven curl unzip
+
+java -version
+mvn -version
+----------------
+
+
+[Step 2: Generate the product-service Spring Boot Project]
+Include web, data-jpa, h2, and lombok:
+--- [bash] ---
+mkdir -p ~/ciad-exp6 && cd ~/ciad-exp6
+
+curl -fL "https://start.spring.io/starter.zip" \
+  -d type=maven-project \
+  -d language=java \
+  -d groupId=com.example \
+  -d artifactId=product-service \
+  -d name=product-service \
+  -d packageName=com.example.productservice \
+  -d packaging=jar \
+  -d javaVersion=17 \
+  -d dependencies=web,data-jpa,h2,lombok \
+  -o product-service.zip
+
+unzip -q product-service.zip -d product-service
+cd product-service
+----------------
+
+
+[Step 3: Configure application.properties]
+--- [bash] ---
+cat << 'EOF' > src/main/resources/application.properties
+server.port=8080
+spring.application.name=product-service
+
+# H2 Database Configuration
+spring.datasource.url=jdbc:h2:mem:productdb
+spring.datasource.driverClassName=org.h2.Driver
+spring.datasource.username=sa
+spring.datasource.password=
+spring.jpa.database-platform=org.hibernate.dialect.H2Dialect
+spring.h2.console.enabled=true
+EOF
+----------------
+
+
+[Step 4: Create the 4 Layered Packages & Java Classes]
+Create directories for model, repository, service, and controller:
+--- [bash] ---
+BASE=src/main/java/com/example/productservice
+mkdir -p $BASE/model $BASE/repository $BASE/service $BASE/controller
+----------------
+
+1. JPA Entity (model/Product.java):
+--- [bash] ---
+cat << 'EOF' > $BASE/model/Product.java
+package com.example.productservice.model;
+
+import jakarta.persistence.*;
+import lombok.*;
+
+@Entity
+@Table(name = "products")
+@Data
+@NoArgsConstructor
+@AllArgsConstructor
+@Builder
+public class Product {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false)
+    private String name;
+
+    private String description;
+
+    @Column(nullable = false)
+    private Double price;
+}
+EOF
+----------------
+
+2. JPA Repository (repository/ProductRepository.java):
+--- [bash] ---
+cat << 'EOF' > $BASE/repository/ProductRepository.java
+package com.example.productservice.repository;
+
+import com.example.productservice.model.Product;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public interface ProductRepository extends JpaRepository<Product, Long> {
+}
+EOF
+----------------
+
+3. Business Service Layer (service/ProductService.java):
+--- [bash] ---
+cat << 'EOF' > $BASE/service/ProductService.java
+package com.example.productservice.service;
+
+import com.example.productservice.model.Product;
+import com.example.productservice.repository.ProductRepository;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+import java.util.Optional;
+
+@Service
+public class ProductService {
+
+    private final ProductRepository productRepository;
+
+    public ProductService(ProductRepository productRepository) {
+        this.productRepository = productRepository;
+    }
+
+    public Product createProduct(Product product) {
+        return productRepository.save(product);
+    }
+
+    public List<Product> getAllProducts() {
+        return productRepository.findAll();
+    }
+
+    public Optional<Product> getProductById(Long id) {
+        return productRepository.findById(id);
+    }
+
+    public Product updateProduct(Long id, Product details) {
+        return productRepository.findById(id).map(existing -> {
+            existing.setName(details.getName());
+            existing.setDescription(details.getDescription());
+            existing.setPrice(details.getPrice());
+            return productRepository.save(existing);
+        }).orElseThrow(() -> new RuntimeException("Product not found with id: " + id));
+    }
+
+    public void deleteProduct(Long id) {
+        productRepository.deleteById(id);
+    }
+}
+EOF
+----------------
+
+4. REST Controller Layer (controller/ProductController.java):
+--- [bash] ---
+cat << 'EOF' > $BASE/controller/ProductController.java
+package com.example.productservice.controller;
+
+import com.example.productservice.model.Product;
+import com.example.productservice.service.ProductService;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/products")
+public class ProductController {
+
+    private final ProductService productService;
+
+    public ProductController(ProductService productService) {
+        this.productService = productService;
+    }
+
+    @PostMapping
+    public ResponseEntity<Product> createProduct(@RequestBody Product product) {
+        return new ResponseEntity<>(productService.createProduct(product), HttpStatus.CREATED);
+    }
+
+    @GetMapping
+    public ResponseEntity<List<Product>> getAllProducts() {
+        return ResponseEntity.ok(productService.getAllProducts());
+    }
+
+    @GetMapping("/{id}")
+    public ResponseEntity<Product> getProductById(@PathVariable Long id) {
+        return productService.getProductById(id)
+                .map(ResponseEntity::ok)
+                .orElse(ResponseEntity.notFound().build());
+    }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<Product> updateProduct(@PathVariable Long id, @RequestBody Product product) {
+        return ResponseEntity.ok(productService.updateProduct(id, product));
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteProduct(@PathVariable Long id) {
+        productService.deleteProduct(id);
+        return ResponseEntity.noContent().build();
+    }
+}
+EOF
+----------------
+
+
+[Step 5: Build and Run the Application]
+In Terminal 1:
+--- [bash] ---
+cd ~/ciad-exp6/product-service
+mvn spring-boot:run
+----------------
+Wait until you see Started ProductServiceApplication.
+
+
+[Step 6: Execute All 5 CRUD API Test Cases Using curl]
+Open Terminal 2 and run each test case (using -i to inspect HTTP status codes):
+
+Test Case 1: Create a New Product (POST -> 201 Created)
+--- [bash] ---
+curl -i -X POST http://localhost:8080/api/products \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Gaming Laptop","description":"High performance 16GB RAM SSD","price":1299.99}'
+----------------
+
+Test Case 2: Retrieve All Products (GET -> 200 OK)
+--- [bash] ---
+curl -i http://localhost:8080/api/products
+----------------
+
+Test Case 3: Retrieve Product by ID (GET -> 200 OK)
+--- [bash] ---
+curl -i http://localhost:8080/api/products/1
+----------------
+
+Test Case 4: Update Existing Product (PUT -> 200 OK)
+--- [bash] ---
+curl -i -X PUT http://localhost:8080/api/products/1 \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Gaming Laptop Pro","description":"Updated specs: 32GB RAM SSD","price":1499.99}'
+----------------
+
+Test Case 5: Delete Product by ID (DELETE -> 204 No Content, then GET -> 404 Not Found)
+--- [bash] ---
+curl -i -X DELETE http://localhost:8080/api/products/1
+curl -i http://localhost:8080/api/products/1
+----------------
+
+
+
+
+Command Verification & Notes
+----------------------------
+- Generated pom.xml from start.spring.io: Automatically includes the correct Spring Boot parent BOM, spring-boot-starter-web, spring-boot-starter-data-jpa, h2, and lombok (plus Maven compiler annotation processor configuration for Lombok, which prevents @Data getter/setter compilation issues on newer JDKs).
+- curl -i: Prints both the HTTP response headers (so you can verify 201 Created, 200 OK, 204 No Content, 404 Not Found) and the JSON body.
+- H2 Console: Accessible in browser at http://localhost:8080/h2-console using JDBC URL jdbc:h2:mem:productdb and username sa (blank password).
+
+
+
+
+Steps to See Expected Outcome
+-----------------------------
+Check each test result in Terminal 2:
+1. TC-01 (POST /api/products): HTTP 201, body {"id":1,"name":"Gaming Laptop","description":"High performance 16GB RAM SSD","price":1299.99}.
+2. TC-02 (GET /api/products): HTTP 200, JSON array [ { "id": 1, ... } ].
+3. TC-03 (GET /api/products/1): HTTP 200, JSON object for product id: 1.
+4. TC-04 (PUT /api/products/1): HTTP 200, JSON shows "name":"Gaming Laptop Pro" and "price":1499.99.
+5. TC-05 (DELETE /api/products/1): HTTP 204 (empty body); subsequent GET /api/products/1 returns HTTP 404.
+
+
+
+
+Short & Simple Summary
+----------------------
+In this experiment, we built a RESTful CRUD microservice in Spring Boot following the standard 4-layer architecture: Model (Product) -> Repository (ProductRepository) -> Service (ProductService) -> Controller (ProductController). Data is stored in an in-memory H2 SQL database using Spring Data JPA, and we verified Create (POST), Read (GET), Update (PUT), and Delete (DELETE) endpoints along with their standard HTTP status codes (201, 200, 204, 404).
+
+
+
+
+Viva Questions & Answers
+------------------------
+1. Q: What does REST stand for, and what makes an API RESTful?  
+   A: REST stands for Representational State Transfer. It uses stateless client-server communication, resource-based URIs (like /api/products/1), standard HTTP verbs (GET, POST, PUT, DELETE), and HTTP status codes.
+2. Q: What is the difference between PUT and POST in terms of idempotency?  
+   A: POST is not idempotent (sending the same POST request twice creates two resources), whereas PUT is idempotent (sending the same PUT request multiple times leaves the resource in the same state).
+3. Q: What is the role of JpaRepository<Product, Long>?  
+   A: It provides ready-made database CRUD methods (save(), findAll(), findById(), deleteById()) without writing manual SQL queries.
+4. Q: Why do we separate Controller, Service, and Repository layers?  
+   A: For Separation of Concerns: Controller handles HTTP/JSON, Service holds business logic, and Repository handles database persistence.
+5. Q: What is Constructor Injection and why is it preferred in Spring Boot?  
+   A: Passing dependencies (like ProductRepository) through the class constructor lets Spring's IoC container inject them automatically, keeping fields final (immutable) and making unit testing easier.
+
+
+
+
+Optional: Steps to Perform on Windows
+-------------------------------------
+1. Install Java JDK 17+, Maven, an IDE (IntelliJ IDEA / Eclipse / VS Code), and Postman.
+2. Create the project on start.spring.io (https://start.spring.io/) with dependencies: Spring Web, Spring Data JPA, H2 Database, Lombok.
+3. Add application.properties and the 4 Java files (Product.java, ProductRepository.java, ProductService.java, ProductController.java).
+4. Run mvn spring-boot:run in PowerShell or run ProductServiceApplication from your IDE.
+5. Open Postman, create requests for POST, GET, PUT, DELETE against http://localhost:8080/api/products with Content-Type: application/json, and verify status codes 201, 200, 204, and 404.
+

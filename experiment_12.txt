@@ -1,0 +1,314 @@
+===================================================================================================================================
+EXPERIMENT 12: DESIGN, DEPLOY, AND DEMONSTRATE A SECURE CLOUD-NATIVE APPLICATION USING MICROSERVICES, CONTAINERS, AND ORCHESTRATION
+===================================================================================================================================
+
+Aim: To develop a Spring Boot microservice (product-service) with basic API-key security, containerize it using Docker, and deploy and verify it on Kubernetes using Pods and Services.
+
+
+
+
+Prerequisites
+-------------
+- Ubuntu Linux with Java JDK 17+, Maven, Docker, kubectl, and Minikube installed
+- Terminal (Ctrl + Alt + T)
+
+
+
+
+Steps & Commands on Ubuntu (Using Terminal)
+-------------------------------------------
+
+
+[Step 1: Create the Spring Boot Microservice (product-service)]
+--- [bash] ---
+mkdir -p ~/ciad-exp12 && cd ~/ciad-exp12
+
+curl -fL "https://start.spring.io/starter.zip" \
+  -d type=maven-project \
+  -d language=java \
+  -d groupId=com.example \
+  -d artifactId=product-service \
+  -d name=product-service \
+  -d packageName=com.example.productservice \
+  -d packaging=jar \
+  -d javaVersion=17 \
+  -d dependencies=web \
+  -o product-service.zip
+
+unzip -q product-service.zip -d product-service
+cd product-service
+----------------
+
+
+[Step 2: Create the REST Controller (ProductController.java)]
+--- [bash] ---
+cat << 'EOF' > src/main/java/com/example/productservice/ProductController.java
+package com.example.productservice;
+
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+public class ProductController {
+
+    @GetMapping("/product")
+    public String getProduct() {
+        return "Product Service is Running";
+    }
+}
+EOF
+----------------
+
+
+[Step 3: Add Basic API-Key Security Without Hardcoding Secrets in Code]
+Configure the API key via application.properties / environment variable (APP_API_KEY) so sensitive credentials can be injected externally in Docker/Kubernetes:
+--- [bash] ---
+cat << 'EOF' > src/main/resources/application.properties
+spring.application.name=product-service
+server.port=8080
+app.api.key=${APP_API_KEY:cloud123}
+EOF
+----------------
+
+Create a servlet filter (ApiKeyFilter.java) that checks the API-Key HTTP header and rejects unauthorized requests with 401 Unauthorized:
+--- [bash] ---
+cat << 'EOF' > src/main/java/com/example/productservice/ApiKeyFilter.java
+package com.example.productservice;
+
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import java.io.IOException;
+
+@Component
+public class ApiKeyFilter extends OncePerRequestFilter {
+
+    @Value("${app.api.key}")
+    private String expectedApiKey;
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest request,
+                                    HttpServletResponse response,
+                                    FilterChain filterChain) throws ServletException, IOException {
+        String apiKey = request.getHeader("API-Key");
+        if (expectedApiKey.equals(apiKey)) {
+            filterChain.doFilter(request, response);
+        } else {
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            response.getWriter().write("Unauthorized: Invalid or missing API-Key");
+        }
+    }
+}
+EOF
+----------------
+
+
+[Step 4: Build the Application JAR and Test Locally]
+--- [bash] ---
+mvn clean package -DskipTests
+----------------
+(Optional quick local check: run mvn spring-boot:run, test curl -H "API-Key: cloud123" http://localhost:8080/product, then stop with Ctrl + C.)
+
+
+[Step 5: Create the Dockerfile and Build the Docker Image]
+--- [bash] ---
+cat << 'EOF' > Dockerfile
+FROM eclipse-temurin:17-jre
+WORKDIR /app
+COPY target/*.jar app.jar
+EXPOSE 8080
+ENTRYPOINT ["java", "-jar", "app.jar"]
+EOF
+
+docker build -t product-service:latest .
+docker images | grep product-service
+----------------
+
+
+[Step 6: Test the Docker Container Locally]
+--- [bash] ---
+docker run -d --name product-container -p 8080:8080 -e APP_API_KEY=cloud123 product-service:latest
+docker ps
+sleep 3
+
+# Test Unauthorized (no key) -> HTTP 401
+curl -i http://localhost:8080/product
+
+# Test Authorized (with API-Key) -> HTTP 200
+curl -i -H "API-Key: cloud123" http://localhost:8080/product
+
+# Stop and remove local container before Kubernetes deployment
+docker stop product-container
+docker rm product-container
+----------------
+
+
+[Step 7: Start Minikube and Load the Local Docker Image]
+Load the locally built image into Minikube so Kubernetes does not try to download product-service:latest from Docker Hub (ErrImagePull):
+--- [bash] ---
+minikube start --driver=docker
+minikube image load product-service:latest
+----------------
+
+
+[Step 8: Create Kubernetes Secret, deployment.yaml, and service.yaml]
+Store the API key in a Kubernetes Secret (best practice instead of hardcoding in YAML/source), then create deployment.yaml and service.yaml:
+--- [bash] ---
+# Create Kubernetes Secret for the API Key
+kubectl create secret generic product-api-secret --from-literal=api-key=cloud123
+
+cat << 'EOF' > deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: product-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: product-service
+  template:
+    metadata:
+      labels:
+        app: product-service
+    spec:
+      containers:
+      - name: product-service
+        image: product-service:latest
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+        env:
+        - name: APP_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: product-api-secret
+              key: api-key
+EOF
+
+cat << 'EOF' > service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: product-service
+spec:
+  selector:
+    app: product-service
+  ports:
+  - port: 8080
+    targetPort: 8080
+  type: NodePort
+EOF
+----------------
+
+
+[Step 9: Deploy to Kubernetes and Verify]
+--- [bash] ---
+kubectl apply -f deployment.yaml
+kubectl apply -f service.yaml
+
+kubectl get pods
+kubectl get services
+----------------
+Wait until the product-service-... Pod is 1/1 Running.
+
+
+[Step 10: Test the Deployed Secure Microservice on Kubernetes]
+Get the Minikube service URL and verify both unauthorized and authorized requests:
+--- [bash] ---
+SERVICE_URL=$(minikube service product-service --url)
+echo "Service URL: $SERVICE_URL"
+
+# 1. Unauthorized request (should return 401 Unauthorized)
+curl -i "$SERVICE_URL/product"
+echo ""
+
+# 2. Authorized request (should return 200 OK: Product Service is Running)
+curl -i -H "API-Key: cloud123" "$SERVICE_URL/product"
+echo ""
+----------------
+
+
+[Step 11: Clean Up]
+--- [bash] ---
+kubectl delete -f service.yaml
+kubectl delete -f deployment.yaml
+kubectl delete secret product-api-secret
+minikube stop
+----------------
+
+
+
+
+Command Verification & Notes
+----------------------------
+- minikube image load product-service:latest + imagePullPolicy: Never: Crucial fix over the raw manual! Without these, Kubernetes attempts to pull product-service:latest from Docker Hub and fails with ErrImagePull / ImagePullBackOff.
+- eclipse-temurin:17-jre: Works for running the packaged JAR cleanly (the manual also mentions 17-jdk, which also works, though 17-jre is smaller).
+- No hardcoded secrets: Using @Value("${app.api.key}") + APP_API_KEY env var + Kubernetes Secret fulfills the manual's theory guideline: "Sensitive values should not be hard-coded in application source code."
+- OncePerRequestFilter (jakarta.servlet.*): Matches Spring Boot 3.x + Java 17 package namespaces cleanly.
+
+
+
+
+Steps to See Expected Outcome
+-----------------------------
+1. mvn clean package: BUILD SUCCESS with JAR inside target/.
+2. docker images: Lists product-service:latest.
+3. kubectl get pods: Shows product-service-xxxxxxxxxx-xxxxx as 1/1 Running.
+4. kubectl get services: Shows product-service as NodePort on 8080:3xxxx/TCP.
+5. Security Verification:
+   - curl -i $SERVICE_URL/product -> HTTP 401 (Unauthorized: Invalid or missing API-Key).
+   - curl -i -H "API-Key: cloud123" $SERVICE_URL/product -> HTTP 200 (Product Service is Running).
+
+
+
+
+Short & Simple Summary
+----------------------
+In this final capstone experiment, we combined everything learned in the lab (Spring Boot + Security + Docker + Kubernetes). We built a REST microservice (product-service), protected its /product endpoint with an API-Key filter backed by a Kubernetes Secret (not hardcoded in code), packaged it into a Docker image, and deployed it onto Kubernetes with a Deployment and NodePort Serviceâ€”verifying that unauthorized requests are blocked (401) while valid requests succeed (200).
+
+
+
+
+Viva Questions & Answers
+------------------------
+1. Q: Describe the end-to-end deployment workflow demonstrated in this experiment.  
+   A: Java Spring Boot Source Code -> Maven Executable JAR -> Docker Image (Dockerfile) -> Kubernetes Deployment & Pod -> Kubernetes Service -> Secured REST API Access.
+2. Q: Why should API keys and passwords never be hardcoded in Java source code?  
+   A: Hardcoded secrets get exposed in Git repositories and Docker images. Passing them via environment variables and Kubernetes Secrets allows rotating credentials without rebuilding the app.
+3. Q: Why did we set imagePullPolicy: Never in deployment.yaml?  
+   A: Because product-service:latest was built locally and loaded directly into Minikube rather than pushed to Docker Hub; Never tells Kubernetes to use the local image instead of trying to pull from a remote registry.
+4. Q: What HTTP status code should a server return when an API key is missing or invalid?  
+   A: 401 Unauthorized (authentication missing/invalid) or 403 Forbidden (authenticated, but lacking permission).
+5. Q: How does OncePerRequestFilter work in Spring Boot?  
+   A: It intercepts every incoming HTTP request before it reaches the @RestController, allowing us to validate headers like API-Key centrally for all endpoints.
+
+
+
+
+Optional: Steps to Perform on Windows
+-------------------------------------
+1. Generate the Spring Boot project on start.spring.io (https://start.spring.io/) (Maven, Java 17, Spring Web, Artifact: product-service), and add ProductController.java, ApiKeyFilter.java, application.properties, and Dockerfile.
+2. In PowerShell inside the product-service folder:
+   ```powershell
+   mvn clean package -DskipTests
+   docker build -t product-service:latest .
+   docker run -d --name product-container -p 8080:8080 product-service:latest
+   ```
+   Test in Postman (GET http://localhost:8080/product without header -> 401, with header API-Key: cloud123 -> 200). Then docker stop product-container; docker rm product-container.
+3. Deploy to Kubernetes (Docker Desktop Kubernetes or Minikube):
+   - If using Minikube: run minikube image load product-service:latest. (If using Docker Desktop Kubernetes, local Docker images are already shared!)
+   ```powershell
+   kubectl create secret generic product-api-secret --from-literal=api-key=cloud123
+   kubectl apply -f deployment.yaml
+   kubectl apply -f service.yaml
+   kubectl get pods
+   kubectl get services
+   ```
+4. Test via minikube service product-service --url (or http://localhost:<NodePort>/product on Docker Desktop) using Postman with and without the API-Key: cloud123 header.
+
